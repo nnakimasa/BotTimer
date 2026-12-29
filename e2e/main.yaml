@@ -9,9 +9,9 @@ appId: io.github.nnakimasa.bottimer
 # 2. トークンを入れ、機器を選んで保存する
 - tapOn: "設定"
 - tapOn: "APIトークン・シークレットを設定"
-- tapOn: "Token"
+- tapOn: { id: "token" }
 - inputText: "TESTTOKEN"
-- tapOn: "Secret"
+- tapOn: { id: "secret" }
 - inputText: "TESTSECRET"
 - hideKeyboard: { optional: true }
 - takeScreenshot: 2_token

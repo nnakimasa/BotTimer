@@ -469,6 +469,7 @@ export default function SettingsScreen({ onBack, onShowNotice, updateVersion }: 
                   secureTextEntry={!showToken}
                   autoComplete="off"
                   textContentType="none"
+                  testID="token"
                   accessibilityLabel="APIトークン"
                   autoCapitalize="none"
                   autoCorrect={false}
@@ -485,6 +486,7 @@ export default function SettingsScreen({ onBack, onShowNotice, updateVersion }: 
                   secureTextEntry={!showToken}
                   autoComplete="off"
                   textContentType="none"
+                  testID="secret"
                   accessibilityLabel="APIシークレット"
                   autoCapitalize="none"
                   autoCorrect={false}

@@ -34,7 +34,7 @@ jobs:
           apk=android/app/build/outputs/apk/release/app-release.apk
           aapt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/aapt2
           "$aapt" dump badging "$apk" | grep -E 'uses-permission|sdkVersion|package:' | tee permissions.txt
-          ! grep RECORD_AUDIO permissions.txt
+          if grep -E 'RECORD_AUDIO|USE_BIOMETRIC|USE_FINGERPRINT|SYSTEM_ALERT_WINDOW|EXTERNAL_STORAGE' permissions.txt; then exit 1; fi
           "$aapt" dump xmltree --file AndroidManifest.xml "$apk" | grep -E 'allowBackup.*=false'
       - name: maestro
         run: curl -fsSL https://get.maestro.mobile.dev | bash && echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"

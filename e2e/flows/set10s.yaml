@@ -1,0 +1,9 @@
+appId: io.github.nnakimasa.bottimer
+---
+# 1時間 → 10秒（-5分×11、-1分×4、-10秒×5）
+- tapOn: "リセット"
+- assertVisible: "残り時間 1時間"
+- repeat: { times: 11, commands: [ tapOn: "5分減らす" ] }
+- repeat: { times: 4, commands: [ tapOn: "1分減らす" ] }
+- repeat: { times: 5, commands: [ tapOn: "10秒減らす" ] }
+- assertVisible: "残り時間 10秒"

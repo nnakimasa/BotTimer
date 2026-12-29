@@ -1,0 +1,66 @@
+appId: io.github.nnakimasa.bottimer
+---
+# 1. 注意書きが、トークンの入力より先に出る
+- launchApp: { clearState: true, clearKeychain: true, permissions: { all: allow } }
+- extendedWaitUntil: { visible: "はじめに読むこと", timeout: 60000 }
+- takeScreenshot: 1_notice
+- tapOn: "確認して始める"
+
+# 2. トークンを入れ、機器を選んで保存する
+- tapOn: "設定"
+- tapOn: "APIトークン・シークレットを設定"
+- tapOn: "Token"
+- inputText: "TESTTOKEN"
+- tapOn: "Secret"
+- inputText: "TESTSECRET"
+- hideKeyboard: { optional: true }
+- tapOn: "保存"
+- tapOn: "デバイスを選択"
+- tapOn: "Test Plug.*"
+- scrollUntilVisible: { element: "設定を保存" }
+- takeScreenshot: 2_settings
+- tapOn: "設定を保存"
+- tapOn: "OK"
+
+# 3. 時間が来たら、1回だけ切る
+- runScript: { file: scripts/mode.js, env: { TO: ok } }
+- runFlow: flows/set10s.yaml
+- tapOn: "スタート"
+- assertVisible: "停止"
+- extendedWaitUntil: { visible: "スタート", timeout: 30000 }
+- runScript: { file: scripts/expect.js, env: { WANT: "turnOn,turnOff" } }
+
+# 4. 機器がオフラインなら3回試し、知らせて、もう一度切れる
+- runScript: { file: scripts/mode.js, env: { TO: offline } }
+- runFlow: flows/set10s.yaml
+- tapOn: "スタート"
+- extendedWaitUntil: { visible: "電源を切れていない可能性があります", timeout: 60000 }
+- takeScreenshot: 4_failed
+- runScript: { file: scripts/expect.js, env: { WANT: "turnOn,turnOff,turnOff,turnOff" } }
+- runScript: { file: scripts/mode.js, env: { TO: ok } }
+- tapOn: "もう一度切る"
+- extendedWaitUntil: { notVisible: "電源を切れていない可能性があります", timeout: 15000 }
+- runScript: { file: scripts/expect.js, env: { WANT: "turnOff" } }
+
+# 5. 別の画面へ移り、時刻を過ぎて戻ったら、1回だけ切る
+- runScript: { file: scripts/mode.js, env: { TO: ok } }
+- runFlow: flows/set10s.yaml
+- tapOn: "スタート"
+- assertVisible: "停止"
+- pressKey: Home
+- extendedWaitUntil: { visible: "この文字は出ない。15秒待つため", timeout: 15000, optional: true }
+- launchApp: { stopApp: false }
+- extendedWaitUntil: { visible: "スタート", timeout: 20000 }
+- runScript: { file: scripts/expect.js, env: { WANT: "turnOn,turnOff" } }
+
+# 6. 強制終了しても、次に開いたときに切る。トークンも残っている
+- runScript: { file: scripts/mode.js, env: { TO: ok } }
+- runFlow: flows/set10s.yaml
+- tapOn: "スタート"
+- assertVisible: "停止"
+- stopApp
+- extendedWaitUntil: { visible: "この文字は出ない。15秒待つため", timeout: 15000, optional: true }
+- launchApp: { stopApp: false }
+- extendedWaitUntil: { visible: "スタート", timeout: 60000 }
+- runScript: { file: scripts/expect.js, env: { WANT: "turnOn,turnOff" } }
+- takeScreenshot: 6_after_kill

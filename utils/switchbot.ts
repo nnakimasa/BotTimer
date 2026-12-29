@@ -2,7 +2,8 @@ import CryptoJS from 'crypto-js';
 import { DeviceAction } from './storage';
 import { checkResponse, SwitchBotError } from './apiResult';
 
-const BASE_URL = 'https://api.switch-bot.com/v1.1';
+// EXPO_PUBLIC_TEST_API は、クラウドの自動試験だけで使う偽物の接続先（app.config.js が、配る物への混入を止める）
+const BASE_URL = process.env.EXPO_PUBLIC_TEST_API || 'https://api.switch-bot.com/v1.1';
 
 export type DeviceCategory = 'supported' | 'infrared' | 'unsupported';
 

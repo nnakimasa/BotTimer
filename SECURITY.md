@@ -18,7 +18,8 @@ As this is an individual project, a response may take a few days. I will do my b
 ## Scope
 
 BotTimer communicates only with the official SwitchBot API (`api.switch-bot.com`) over HTTPS.  
-It does not collect personal data, use analytics SDKs, or connect to any other servers.
+Version 1.0.0 also contacts the Expo update service (`u.expo.dev`) at launch to check for app updates; no SwitchBot credentials are sent there.  
+It does not use analytics SDKs, and the developer does not receive any personal data through the app.
 
 ## Non-Security Support
 

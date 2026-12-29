@@ -1,0 +1,78 @@
+# iPhone 版を作り、TestFlight（社長だけの試験）へ送る。公開の申請はしない。
+# testflight/ の枝へ送ったときだけ動く。鍵は environment「testflight」に置き、社長が承認するまで sign は始まらない。
+name: testflight
+on:
+  push:
+    branches: ['testflight/**']
+permissions:
+  contents: read
+concurrency:
+  group: testflight
+jobs:
+  # 鍵なしで組み立てる。外の部品のプログラムが動くのは、ここだけ
+  build:
+    if: ${{ !github.event.repository.private }} # 非公開だと有料の枠を使うので、動かさない
+    runs-on: macos-15
+    timeout-minutes: 45
+    env: { EXPO_NO_TELEMETRY: '1' }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck && npm test
+      - run: npx expo prebuild --platform ios --no-install
+      - run: cd ios && pod install
+      - name: archive
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          set -o pipefail
+          xcodebuild -workspace ios/BotTimer.xcworkspace -scheme BotTimer -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath app.xcarchive CODE_SIGNING_ALLOWED=NO archive | tail -40
+          if grep -raq 'localhost:8787' app.xcarchive/Products/Applications/BotTimer.app/main.jsbundle; then exit 1; fi
+          tar -C app.xcarchive/Products/Applications -czf app.tgz BotTimer.app
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: unsigned, path: app.tgz, retention-days: 1 }
+  # 署名して送る。ここではリポジトリのコードも外の部品も動かさない
+  sign:
+    needs: build
+    if: ${{ !github.event.repository.private }} # 非公開だと有料の枠を使うので、動かさない
+    runs-on: macos-15
+    environment: testflight
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: unsigned }
+      - name: sign and send
+        env:
+          P12: ${{ secrets.APPLE_DIST_P12 }}
+          P12_PASSWORD: ${{ secrets.APPLE_DIST_PASSWORD }}
+          PROFILE: ${{ secrets.BOTTIMER_PROFILE }}
+          ASC_KEY: ${{ secrets.ASC_KEY }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER: ${{ secrets.ASC_ISSUER }}
+        run: |
+          set -euo pipefail
+          for v in P12 P12_PASSWORD PROFILE ASC_KEY ASC_KEY_ID ASC_ISSUER; do test -n "${!v}" || { echo "missing $v"; exit 1; }; done
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          umask 077; w="$RUNNER_TEMP/sign"; mkdir -p "$w" ~/.appstoreconnect/private_keys; k="$w/k.keychain-db"
+          trap 'security delete-keychain "$k" || true; rm -rf "$w" ~/.appstoreconnect' EXIT
+          printf %s "$P12" | base64 -d > "$w/d.p12"; printf %s "$PROFILE" | base64 -d > "$w/p.mobileprovision"
+          printf %s "$ASC_KEY" > ~/.appstoreconnect/private_keys/AuthKey_"$ASC_KEY_ID".p8
+          kp=$(uuidgen); security create-keychain -p "$kp" "$k"; security unlock-keychain -p "$kp" "$k"
+          security import "$w/d.p12" -k "$k" -P "$P12_PASSWORD" -T /usr/bin/codesign > /dev/null
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$kp" "$k" > /dev/null
+          security list-keychains -d user -s "$k" login.keychain-db
+          id=$(security find-identity -v -p codesigning "$k" | awk 'NR==1{print $2}')
+          tar -xzf app.tgz; mkdir Payload; mv BotTimer.app Payload/; app=Payload/BotTimer.app
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = io.github.nnakimasa.bottimer
+          plutil -replace CFBundleVersion -string "$((100 + GITHUB_RUN_NUMBER)).$GITHUB_RUN_ATTEMPT" "$app/Info.plist"
+          cp "$w/p.mobileprovision" "$app/embedded.mobileprovision"
+          security cms -D -i "$w/p.mobileprovision" > "$w/p.plist"; plutil -extract Entitlements xml1 -o "$w/e.plist" "$w/p.plist"
+          test "$(plutil -extract get-task-allow raw "$w/e.plist")" = false
+          find "$app" \( -name '*.framework' -o -name '*.dylib' \) -print0 | xargs -0 -I{} codesign -f -s "$id" --keychain "$k" --timestamp "{}"
+          codesign -f -s "$id" --keychain "$k" --timestamp --entitlements "$w/e.plist" "$app"
+          codesign --verify --deep --strict "$app"
+          zip -qry BotTimer.ipa Payload
+          xcrun altool --validate-app -f BotTimer.ipa -t ios --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER"
+          xcrun altool --upload-app -f BotTimer.ipa -t ios --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER"

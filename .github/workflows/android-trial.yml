@@ -1,0 +1,35 @@
+# 社長の端末で試す Android 版。公開中の版とは別のアプリ（BotTimer 試験）として入る。
+# trial-android/ の枝へ送ったときだけ動く。署名は誰でも持っている開発用の鍵で、本番の鍵は使わない。
+name: android-trial
+on:
+  push:
+    branches: ['trial-android/**']
+permissions:
+  contents: read
+env:
+  APP_VARIANT: trial
+  EXPO_NO_TELEMETRY: '1'
+jobs:
+  build:
+    if: ${{ !github.event.repository.private }} # 非公開だと有料の枠を使うので、動かさない
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 24, cache: npm }
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with: { distribution: temurin, java-version: 17 }
+      - run: npm ci
+      - run: npm run typecheck && npm test
+      - run: npx expo prebuild --platform android --no-install
+      - run: cd android && ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon
+      - name: check
+        run: |
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          aapt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/aapt2
+          "$aapt" dump badging "$apk" | tee info.txt | grep "name='io.github.nnakimasa.bottimer.trial'"
+          if unzip -p "$apk" assets/index.android.bundle | grep -a 'localhost:8787'; then exit 1; fi
+          mv "$apk" bottimer-trial.apk && sha256sum bottimer-trial.apk | tee sha256.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: bottimer-trial, path: "bottimer-trial.apk\nsha256.txt", retention-days: 1 }

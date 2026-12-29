@@ -16,6 +16,7 @@ env:
   MAESTRO_VERSION: 2.14.0
 jobs:
   android:
+    if: ${{ !github.event.repository.private }} # 非公開だと有料の枠を使うので、動かさない
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -60,6 +61,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: android-result, path: "shots\nfake.log\nemulator.log\npermissions.txt", retention-days: 1, include-hidden-files: true }
   ios:
+    if: ${{ !github.event.repository.private }} # 非公開だと有料の枠を使うので、動かさない
     runs-on: macos-15
     timeout-minutes: 60
     steps:

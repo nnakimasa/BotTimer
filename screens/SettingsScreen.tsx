@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
   ActivityIndicator,
@@ -16,7 +16,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { clearCredentials, DEFAULT_SETTINGS, DeviceAction, getEndTime, getPendingAction, getSettings, saveSettings, Settings } from '../utils/storage';
 import { failureKind, failureMessage } from '../utils/apiResult';
@@ -36,6 +36,7 @@ export default function SettingsScreen({ onBack, onShowNotice, updateVersion }: 
   const [saved, setSaved] = useState<Settings>(DEFAULT_SETTINGS); // 保存してある値
   const dirty = JSON.stringify(s) !== JSON.stringify(saved);
   const [showToken, setShowToken] = useState(false);
+  const insets = useSafeAreaInsets();
   const [deviceModalVisible, setDeviceModalVisible] = useState(false);
   const [devices, setDevices] = useState<SwitchBotDevice[]>([]);
   const [loading, setLoading] = useState(false);
@@ -45,6 +46,7 @@ export default function SettingsScreen({ onBack, onShowNotice, updateVersion }: 
   const [apiModalVisible, setApiModalVisible] = useState(false);
   const [apiDraftToken, setApiDraftToken] = useState('');
   const [apiDraftSecret, setApiDraftSecret] = useState('');
+  const secretRef = useRef<TextInput>(null);
 
   // Reduce Motion 設定を取得してモーダルのアニメーションを制御
   const [reduceMotion, setReduceMotion] = useState(false);
@@ -120,6 +122,10 @@ export default function SettingsScreen({ onBack, onShowNotice, updateVersion }: 
   };
 
   const handleApiModalSave = () => {
+    if (!apiDraftToken.trim() || !apiDraftSecret.trim()) {
+      Alert.alert('入力が足りません', 'トークンとシークレットの両方を入れてください。');
+      return;
+    }
     setS(prev => ({ ...prev, token: apiDraftToken.trim(), secret: apiDraftSecret.trim() }));
     setApiModalVisible(false);
   };
@@ -449,7 +455,10 @@ export default function SettingsScreen({ onBack, onShowNotice, updateVersion }: 
           style={[styles.modalOverlay, Platform.OS !== 'ios' && styles.modalOverlayTop]}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
-          <View style={[styles.modalContent, Platform.OS !== 'ios' && styles.modalContentTop]}>
+          {/* iPhone：小さい画面でもキーボードの上に2つの欄が収まるよう、上まで使う */}
+          <View style={[styles.modalContent, Platform.OS === 'ios'
+            ? { maxHeight: '100%', marginTop: insets.top, paddingBottom: Math.max(insets.bottom, 4) }
+            : styles.modalContentTop]}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>SwitchBot API 認証情報</Text>
               <TouchableOpacity onPress={() => setApiModalVisible(false)} hitSlop={16} accessibilityRole="button" accessibilityLabel="閉じる">
@@ -470,6 +479,9 @@ export default function SettingsScreen({ onBack, onShowNotice, updateVersion }: 
                   autoComplete="off"
                   textContentType="none"
                   testID="token"
+                  returnKeyType="next"
+                  submitBehavior="submit"
+                  onSubmitEditing={() => secretRef.current?.focus()}
                   accessibilityLabel="APIトークン"
                   autoCapitalize="none"
                   autoCorrect={false}
@@ -487,6 +499,8 @@ export default function SettingsScreen({ onBack, onShowNotice, updateVersion }: 
                   autoComplete="off"
                   textContentType="none"
                   testID="secret"
+                  ref={secretRef}
+                  returnKeyType="done"
                   accessibilityLabel="APIシークレット"
                   autoCapitalize="none"
                   autoCorrect={false}

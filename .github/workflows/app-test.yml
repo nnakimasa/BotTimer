@@ -10,7 +10,7 @@ concurrency:
   group: app-test
   cancel-in-progress: true
 env:
-  EXPO_PUBLIC_TEST_API: http://127.0.0.1:8787
+  EXPO_PUBLIC_TEST_API: http://localhost:8787
   EXPO_NO_TELEMETRY: '1'
   MAESTRO_CLI_NO_ANALYTICS: '1'
   MAESTRO_VERSION: 2.14.0
@@ -58,7 +58,7 @@ jobs:
           (cd shots && timeout 900 maestro test --debug-output debug ../e2e/main.yaml)
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with: { name: android-result, path: "shots\nfake.log\nemulator.log\npermissions.txt", retention-days: 1 }
+        with: { name: android-result, path: "shots\nfake.log\nemulator.log\npermissions.txt", retention-days: 1, include-hidden-files: true }
   ios:
     runs-on: macos-15
     timeout-minutes: 60
@@ -95,4 +95,4 @@ jobs:
           cd shots && maestro --device "$id" test --debug-output debug ../e2e/main.yaml
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with: { name: ios-result, path: "shots\nfake.log\nInfo.txt", retention-days: 1 }
+        with: { name: ios-result, path: "shots\nfake.log\nInfo.txt", retention-days: 1, include-hidden-files: true }

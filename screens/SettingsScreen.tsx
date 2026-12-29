@@ -411,12 +411,13 @@ export default function SettingsScreen({ onBack, onShowNotice, updateVersion }: 
       </KeyboardAvoidingView>
 
       {/* API認証モーダル */}
-      <Modal visible={apiModalVisible} animationType={modalAnimation} transparent>
+      {/* Android は画面いっぱい表示だと、キーボードが出てもモーダルが縮まず、下の欄が隠れる。上に寄せて避ける */}
+      <Modal visible={apiModalVisible} animationType={modalAnimation} transparent onRequestClose={() => setApiModalVisible(false)}>
         <KeyboardAvoidingView
-          style={styles.modalOverlay}
+          style={[styles.modalOverlay, Platform.OS !== 'ios' && styles.modalOverlayTop]}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
-          <View style={styles.modalContent}>
+          <View style={[styles.modalContent, Platform.OS !== 'ios' && styles.modalContentTop]}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>SwitchBot API 認証情報</Text>
               <TouchableOpacity onPress={() => setApiModalVisible(false)}>
@@ -424,7 +425,7 @@ export default function SettingsScreen({ onBack, onShowNotice, updateVersion }: 
               </TouchableOpacity>
             </View>
 
-            <ScrollView style={styles.apiModalBody} keyboardShouldPersistTaps="handled">
+            <ScrollView style={styles.apiModalBody} contentContainerStyle={{ paddingBottom: 20 }} keyboardShouldPersistTaps="handled">
               <View style={styles.field}>
                 <Text style={styles.label}>APIトークン</Text>
                 <TextInput
@@ -644,6 +645,8 @@ const styles = StyleSheet.create({
   },
   saveBtnText: { color: '#fff', fontSize: 18, fontWeight: 'bold' },
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.7)', justifyContent: 'flex-end' },
+  modalOverlayTop: { justifyContent: 'flex-start', paddingTop: 40, paddingHorizontal: 12 },
+  modalContentTop: { borderRadius: 20, paddingBottom: 0 },
   modalContent: {
     backgroundColor: '#1e1e1e', borderTopLeftRadius: 20, borderTopRightRadius: 20,
     maxHeight: '80%', paddingBottom: 32,

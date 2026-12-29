@@ -16,6 +16,8 @@ export const server = http.createServer(async (req, res) => {
   let text = '';
   for await (const c of req) text += c;
 
+  console.log(new Date().toISOString().slice(11, 19), req.method, req.url, text);
+
   // 試験の側から使う口
   if (url.pathname === '/test/mode') { mode = url.searchParams.get('to'); log = []; return send(200, { mode }); }
   if (url.pathname === '/test/expect') {
@@ -39,4 +41,4 @@ export const server = http.createServer(async (req, res) => {
   send(404, {});
 });
 
-if (process.argv[1]?.endsWith('fake-switchbot.mjs')) server.listen(8787, '127.0.0.1', () => console.log('fake SwitchBot :8787'));
+if (process.argv[1]?.endsWith('fake-switchbot.mjs')) server.listen(8787, () => console.log('fake SwitchBot :8787'));

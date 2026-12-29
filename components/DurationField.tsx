@@ -85,7 +85,7 @@ export default function DurationField({
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>{label}</Text>
-              <TouchableOpacity onPress={close} accessibilityLabel="閉じる" accessibilityRole="button">
+              <TouchableOpacity onPress={close} hitSlop={16} accessibilityLabel="閉じる" accessibilityRole="button">
                 <Text style={styles.modalClose}>✕</Text>
               </TouchableOpacity>
             </View>
@@ -126,7 +126,7 @@ export default function DurationField({
 const styles = StyleSheet.create({
   field: { marginBottom: 20 },
   label: { color: '#999', fontSize: 13, marginBottom: 8 },
-  hint: { color: '#666', fontSize: 11, marginTop: 4 },
+  hint: { color: '#a0a0a0', fontSize: 13, marginTop: 4 },
   valueBox: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -144,7 +144,7 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
     letterSpacing: 2,
   },
-  chevron: { color: '#666', fontSize: 20 },
+  chevron: { color: '#a0a0a0', fontSize: 20 },
 
   modalOverlay: {
     flex: 1,
@@ -180,12 +180,13 @@ const styles = StyleSheet.create({
   },
   modalBtn: {
     flex: 1,
-    paddingVertical: 14,
+    minHeight: 48,
     borderRadius: 10,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   cancelBtn: { backgroundColor: '#333' },
   cancelText: { color: '#ddd', fontSize: 15, fontWeight: '600' },
-  saveBtn: { backgroundColor: '#27ae60' },
+  saveBtn: { backgroundColor: '#1E8449' },
   saveText: { color: '#fff', fontSize: 15, fontWeight: '600' },
 });

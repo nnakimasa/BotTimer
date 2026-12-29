@@ -1,16 +1,17 @@
-import React from 'react';
-import { Linking, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useEffect } from 'react';
+import { BackHandler, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
+import { openLink, PRIVACY_URL } from '../utils/openLink';
 
 const ITEMS: Array<{ title: string; body: string }> = [
   {
     title: '画面に表示したまま使ってください',
-    body: 'アプリを閉じたり画面をロックしたりすると、時刻になっても機器が切れません。通信の失敗などで切れないこともあります。',
+    body: 'アプリを閉じたり、別のアプリに切り替えたり、画面をロックしたりすると、時刻になっても機器が切れないことがあります。そのときは、次に開いたときに切ります。通信の失敗などで切れないこともあるので、目で確かめてください。',
   },
   {
     title: '切れて困る機器には使わないでください',
-    body: '命や健康に関わる機器、急に電源を切ってはいけない機器には使わないでください。ゲームなどは、切れる前に保存してください。ゲーム機やドックではなく、テレビだけをつなぐのがおすすめです。',
+    body: '命や健康に関わる機器、暖房器具など危険のある機器、急に電源を切ってはいけない機器には使わないでください。ゲームなどは、切れる前に保存してください。ゲーム機やドックではなく、テレビだけをつなぐのがおすすめです。',
   },
   {
     title: 'ご自身のトークンを使います',
@@ -23,6 +24,13 @@ const ITEMS: Array<{ title: string; body: string }> = [
 ];
 
 export default function NoticeScreen({ firstTime, onClose }: { firstTime: boolean; onClose: () => void }) {
+  // Android の戻る：読み直しのときだけ閉じる。1回目は、確認するまで先へ進めない
+  useEffect(() => {
+    if (firstTime) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => { onClose(); return true; });
+    return () => sub.remove();
+  }, [firstTime, onClose]);
+
   return (
     <SafeAreaView style={styles.container} accessibilityViewIsModal>
       <StatusBar style="light" />
@@ -37,7 +45,7 @@ export default function NoticeScreen({ firstTime, onClose }: { firstTime: boolea
         ))}
         <TouchableOpacity
           style={styles.link}
-          onPress={() => Linking.openURL('https://nnakimasa.github.io/bottimer-privacy/')}
+          onPress={() => openLink(PRIVACY_URL)}
           accessibilityRole="link"
         >
           <Text style={styles.linkText}>プライバシーポリシー ↗</Text>
@@ -61,7 +69,7 @@ const styles = StyleSheet.create({
   link: { minHeight: 44, justifyContent: 'center' },
   linkText: { color: '#4FC3F7', fontSize: 15 },
   button: {
-    backgroundColor: '#27ae60', borderRadius: 12, minHeight: 56, margin: 16,
+    backgroundColor: '#1E8449', borderRadius: 12, minHeight: 56, margin: 16,
     alignItems: 'center', justifyContent: 'center',
   },
   buttonText: { color: '#fff', fontSize: 18, fontWeight: 'bold' },

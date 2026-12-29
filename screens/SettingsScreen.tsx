@@ -6,7 +6,6 @@ import {
   BackHandler,
   FlatList,
   KeyboardAvoidingView,
-  Linking,
   Modal,
   Platform,
   ScrollView,
@@ -22,6 +21,7 @@ import { StatusBar } from 'expo-status-bar';
 import { clearCredentials, DEFAULT_SETTINGS, DeviceAction, getEndTime, getPendingAction, getSettings, saveSettings, Settings } from '../utils/storage';
 import { failureKind, failureMessage } from '../utils/apiResult';
 import { APP_VERSION, DOWNLOAD_URL } from '../utils/updateNotice';
+import { openLink, PRIVACY_URL, SUPPORT_URL } from '../utils/openLink';
 import { getDevices, SwitchBotDevice } from '../utils/switchbot';
 import DurationField from '../components/DurationField';
 
@@ -33,6 +33,9 @@ interface Props {
 
 export default function SettingsScreen({ onBack, onShowNotice, updateVersion }: Props) {
   const [s, setS] = useState<Settings>(DEFAULT_SETTINGS);
+  const [saved, setSaved] = useState<Settings>(DEFAULT_SETTINGS); // 保存してある値
+  const dirty = JSON.stringify(s) !== JSON.stringify(saved);
+  const [showToken, setShowToken] = useState(false);
   const [deviceModalVisible, setDeviceModalVisible] = useState(false);
   const [devices, setDevices] = useState<SwitchBotDevice[]>([]);
   const [loading, setLoading] = useState(false);
@@ -54,19 +57,41 @@ export default function SettingsScreen({ onBack, onShowNotice, updateVersion }: 
 
   useEffect(() => {
     getSettings()
-      .then(v => { setS(v); setLoaded(true); })
-      .catch(() => Alert.alert('エラー', '設定を読み込めませんでした。端末のロックを解除して、開き直してください。', [{ text: 'OK', onPress: onBack }]));
+      .then(v => { setS(v); setSaved(v); setLoaded(true); })
+      .catch(() => Alert.alert('設定を読み込めませんでした', '端末のロックを解除して、開き直してください。何度も出るときは、トークンを入れ直すと使えるようになります。', [
+        { text: '戻る', style: 'cancel', onPress: onBack },
+        { text: 'トークンを入れ直す', style: 'destructive', onPress: resetCredentials },
+      ]));
   }, []);
+
+  // 安全な保存場所の値が読めなくなったとき（端末の復元など）に、先へ進むための道
+  const resetCredentials = async () => {
+    try {
+      await clearCredentials();
+      const v = await getSettings();
+      setS(v); setSaved(v); setLoaded(true);
+    } catch {
+      Alert.alert('エラー', 'トークンを消せませんでした。端末を再起動してから、もう一度お試しください。', [{ text: 'OK', onPress: onBack }]);
+    }
+  };
+
+  const handleBack = () => {
+    if (!loaded || !dirty) { onBack(); return; }
+    Alert.alert('変更を保存していません', '戻ると、いまの変更は消えます。', [
+      { text: '設定に戻る', style: 'cancel' },
+      { text: '変更を捨てる', style: 'destructive', onPress: onBack },
+    ]);
+  };
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (apiModalVisible) { setApiModalVisible(false); return true; }
       if (deviceModalVisible) { setDeviceModalVisible(false); return true; }
-      onBack();
+      handleBack();
       return true;
     });
     return () => sub.remove();
-  }, [onBack, apiModalVisible, deviceModalVisible]);
+  });
 
   const handleSave = async () => {
     if (!loaded) return;
@@ -82,7 +107,7 @@ export default function SettingsScreen({ onBack, onShowNotice, updateVersion }: 
       Alert.alert('エラー', 'インターバル時間は 0 より長い時間を設定してください');
       return;
     }
-    try { await saveSettings(s); }
+    try { await saveSettings(s); setSaved(s); }
     catch { Alert.alert('エラー', '設定を保存できませんでした。もう一度お試しください。'); return; }
     Alert.alert('保存しました', '', [{ text: 'OK', onPress: onBack }]);
   };
@@ -90,6 +115,7 @@ export default function SettingsScreen({ onBack, onShowNotice, updateVersion }: 
   const openApiModal = () => {
     setApiDraftToken(s.token);
     setApiDraftSecret(s.secret);
+    setShowToken(false);
     setApiModalVisible(true);
   };
 
@@ -109,7 +135,7 @@ export default function SettingsScreen({ onBack, onShowNotice, updateVersion }: 
       {
         text: '消す', style: 'destructive',
         onPress: () => clearCredentials()
-          .then(() => setS(prev => ({ ...prev, token: '', secret: '' })))
+          .then(() => { for (const set of [setS, setSaved]) set(prev => ({ ...prev, token: '', secret: '' })); })
           .catch(() => Alert.alert('エラー', '消せませんでした。もう一度お試しください。')),
       },
     ]);
@@ -149,7 +175,7 @@ export default function SettingsScreen({ onBack, onShowNotice, updateVersion }: 
       'iOS の集中モード（おやすみモード等）が ON の場合、タイマー終了の通知が抑制されることがあります。\n\n▼ 解消方法\niPhone「設定」→「集中モード」→ 現在のモードを開く →「アプリ」→ BotTimer を「許可」に追加\n\n詳しい FAQ はサポートページをご覧ください。',
       [
         { text: '閉じる', style: 'cancel' },
-        { text: 'サポートページを開く', onPress: () => Linking.openURL('https://nnakimasa.github.io/bottimer-privacy/support.html') },
+        { text: 'サポートページを開く', onPress: () => openLink(SUPPORT_URL) },
       ],
     );
   };
@@ -179,7 +205,7 @@ export default function SettingsScreen({ onBack, onShowNotice, updateVersion }: 
 
       <View style={styles.header}>
         <TouchableOpacity
-          onPress={onBack}
+          onPress={handleBack}
           style={styles.backBtn}
           accessibilityRole="button"
           accessibilityLabel="戻る"
@@ -262,6 +288,8 @@ export default function SettingsScreen({ onBack, onShowNotice, updateVersion }: 
           </View>
         </View>
 
+        <Text style={[styles.hint, { marginTop: -12, marginBottom: 20 }]}>機器と動作の変更は、次のスタートから使います。動いているタイマーは、始めたときの機器を操作します。</Text>
+
         {/* 動作設定 */}
         <Text style={styles.sectionLabel} accessibilityRole="header">動作設定</Text>
         <View style={styles.field}>
@@ -316,7 +344,7 @@ export default function SettingsScreen({ onBack, onShowNotice, updateVersion }: 
           <Switch
             value={s.lockMode}
             onValueChange={v => setS(prev => ({ ...prev, lockMode: v }))}
-            trackColor={{ false: '#333', true: '#27ae60' }}
+            trackColor={{ false: '#333', true: '#1E8449' }}
             thumbColor="#fff"
             accessibilityLabel="ロックモード"
             accessibilityHint="ONにすると途中停止・時間変更が不可になります"
@@ -373,7 +401,7 @@ export default function SettingsScreen({ onBack, onShowNotice, updateVersion }: 
           </Text>
         </View>
         {updateVersion && (
-          <TouchableOpacity style={styles.linkRow} onPress={() => Linking.openURL(DOWNLOAD_URL)} accessibilityRole="link">
+          <TouchableOpacity style={styles.linkRow} onPress={() => openLink(DOWNLOAD_URL)} accessibilityRole="link">
             <Text style={styles.linkText}>新しい版 {updateVersion} があります</Text>
             <Text style={styles.linkArrow}>↗</Text>
           </TouchableOpacity>
@@ -381,6 +409,10 @@ export default function SettingsScreen({ onBack, onShowNotice, updateVersion }: 
         <TouchableOpacity style={styles.linkRow} onPress={onShowNotice} accessibilityRole="button">
           <Text style={styles.linkText}>はじめに読むこと</Text>
           <Text style={styles.linkArrow}>›</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.linkRow} onPress={() => openLink(SUPPORT_URL)} accessibilityRole="link">
+          <Text style={styles.linkText}>使い方・お問い合わせ</Text>
+          <Text style={styles.linkArrow}>↗</Text>
         </TouchableOpacity>
         <TouchableOpacity
           style={styles.linkRow}
@@ -395,7 +427,7 @@ export default function SettingsScreen({ onBack, onShowNotice, updateVersion }: 
         </TouchableOpacity>
         <TouchableOpacity
           style={styles.linkRow}
-          onPress={() => Linking.openURL('https://nnakimasa.github.io/bottimer-privacy/')}
+          onPress={() => openLink(PRIVACY_URL)}
           activeOpacity={0.7}
           accessibilityRole="link"
           accessibilityLabel="プライバシーポリシーを開く"
@@ -420,7 +452,7 @@ export default function SettingsScreen({ onBack, onShowNotice, updateVersion }: 
           <View style={[styles.modalContent, Platform.OS !== 'ios' && styles.modalContentTop]}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>SwitchBot API 認証情報</Text>
-              <TouchableOpacity onPress={() => setApiModalVisible(false)}>
+              <TouchableOpacity onPress={() => setApiModalVisible(false)} hitSlop={16} accessibilityRole="button" accessibilityLabel="閉じる">
                 <Text style={styles.modalClose}>✕</Text>
               </TouchableOpacity>
             </View>
@@ -433,7 +465,11 @@ export default function SettingsScreen({ onBack, onShowNotice, updateVersion }: 
                   value={apiDraftToken}
                   onChangeText={setApiDraftToken}
                   placeholder="Token"
-                  placeholderTextColor="#555"
+                  placeholderTextColor="#a0a0a0"
+                  secureTextEntry={!showToken}
+                  autoComplete="off"
+                  textContentType="none"
+                  accessibilityLabel="APIトークン"
                   autoCapitalize="none"
                   autoCorrect={false}
                 />
@@ -445,13 +481,19 @@ export default function SettingsScreen({ onBack, onShowNotice, updateVersion }: 
                   value={apiDraftSecret}
                   onChangeText={setApiDraftSecret}
                   placeholder="Secret"
-                  placeholderTextColor="#555"
-                  secureTextEntry
+                  placeholderTextColor="#a0a0a0"
+                  secureTextEntry={!showToken}
+                  autoComplete="off"
+                  textContentType="none"
+                  accessibilityLabel="APIシークレット"
                   autoCapitalize="none"
                   autoCorrect={false}
                 />
               </View>
-              <Text style={styles.hint}>「保存」を押すまで設定には反映されません。</Text>
+              <TouchableOpacity style={styles.showRow} onPress={() => setShowToken(v => !v)} accessibilityRole="button">
+                <Text style={styles.linkText}>{showToken ? '文字を隠す' : '文字を見せる'}</Text>
+              </TouchableOpacity>
+              <Text style={styles.hint}>「決定」の後に、設定画面の下の「保存」を押すと保存されます。</Text>
             </ScrollView>
 
             <View style={styles.apiModalFooter}>
@@ -465,7 +507,7 @@ export default function SettingsScreen({ onBack, onShowNotice, updateVersion }: 
                 style={[styles.modalFooterBtn, styles.modalSaveBtn]}
                 onPress={handleApiModalSave}
               >
-                <Text style={styles.modalSaveText}>保存</Text>
+                <Text style={styles.modalSaveText}>決定</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -473,12 +515,12 @@ export default function SettingsScreen({ onBack, onShowNotice, updateVersion }: 
       </Modal>
 
       {/* デバイス選択モーダル */}
-      <Modal visible={deviceModalVisible} animationType={modalAnimation} transparent>
+      <Modal visible={deviceModalVisible} animationType={modalAnimation} transparent onRequestClose={() => setDeviceModalVisible(false)}>
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>デバイスを選択</Text>
-              <TouchableOpacity onPress={() => setDeviceModalVisible(false)}>
+              <TouchableOpacity onPress={() => setDeviceModalVisible(false)} hitSlop={16} accessibilityRole="button" accessibilityLabel="閉じる">
                 <Text style={styles.modalClose}>✕</Text>
               </TouchableOpacity>
             </View>
@@ -491,6 +533,7 @@ export default function SettingsScreen({ onBack, onShowNotice, updateVersion }: 
               <Switch
                 value={showInfrared}
                 onValueChange={setShowInfrared}
+                accessibilityLabel="赤外線リモコンも表示"
                 trackColor={{ false: '#333', true: '#2563EB' }}
                 thumbColor="#fff"
               />
@@ -576,7 +619,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16, paddingVertical: 14,
     borderBottomWidth: 1, borderBottomColor: '#2a2a2a',
   },
-  backBtn: { width: 70 },
+  backBtn: { width: 70, minHeight: 44, justifyContent: 'center' },
+  showRow: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' },
   backText: { color: '#4FC3F7', fontSize: 16 },
   title: { color: '#fff', fontSize: 18, fontWeight: 'bold' },
   spacer: { width: 70 },
@@ -588,10 +632,10 @@ const styles = StyleSheet.create({
     letterSpacing: 1, marginBottom: 12, marginTop: 8,
   },
   field: { marginBottom: 20 },
-  label: { color: '#999', fontSize: 13, marginBottom: 8 },
+  label: { color: '#a0a0a0', fontSize: 14, marginBottom: 8 },
   clearBtn: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' },
   clearBtnText: { color: '#FF8A80', fontSize: 13 },
-  hint: { color: '#999', fontSize: 11, marginTop: 2 },
+  hint: { color: '#a0a0a0', fontSize: 13, marginTop: 2 },
   input: {
     backgroundColor: '#1e1e1e', color: '#fff', padding: 14,
     borderRadius: 10, borderWidth: 1, borderColor: '#333', fontSize: 15,
@@ -609,7 +653,7 @@ const styles = StyleSheet.create({
   },
   readonlyBoxEmpty: { borderStyle: 'dashed' },
   readonlyText: { color: '#ddd', fontSize: 15 },
-  readonlyTextEmpty: { color: '#666' },
+  readonlyTextEmpty: { color: '#a0a0a0' },
   changeBtn: {
     backgroundColor: '#2563EB', borderRadius: 10,
     paddingHorizontal: 16, justifyContent: 'center', alignItems: 'center', minWidth: 64,
@@ -630,7 +674,7 @@ const styles = StyleSheet.create({
   },
   segmentItem: {
     flex: 1,
-    paddingVertical: 12,
+    minHeight: 48,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -640,7 +684,7 @@ const styles = StyleSheet.create({
   segmentText: { color: '#aaa', fontSize: 14, fontWeight: '600' },
   segmentTextActive: { color: '#fff' },
   saveBtn: {
-    backgroundColor: '#27ae60', padding: 16, borderRadius: 12,
+    backgroundColor: '#1E8449', padding: 16, borderRadius: 12,
     alignItems: 'center', marginTop: 8, marginBottom: 40,
   },
   saveBtnText: { color: '#fff', fontSize: 18, fontWeight: 'bold' },
@@ -667,9 +711,10 @@ const styles = StyleSheet.create({
   },
   modalFooterBtn: {
     flex: 1,
-    paddingVertical: 14,
+    minHeight: 48,
     borderRadius: 10,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   modalCancelBtn: { backgroundColor: '#333' },
   modalCancelText: { color: '#ddd', fontSize: 15, fontWeight: '600' },
@@ -681,9 +726,9 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1, borderBottomColor: '#333',
   },
   modalToggleLabel: { color: '#ddd', fontSize: 14, fontWeight: '600' },
-  modalToggleHint: { color: '#777', fontSize: 11, marginTop: 2 },
+  modalToggleHint: { color: '#a0a0a0', fontSize: 13, marginTop: 2 },
   emptyWrap: { padding: 24 },
-  emptyText: { color: '#888', fontSize: 13, lineHeight: 20, textAlign: 'center' },
+  emptyText: { color: '#a0a0a0', fontSize: 13, lineHeight: 20, textAlign: 'center' },
   deviceItem: { padding: 18 },
   deviceHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   deviceName: { color: '#fff', fontSize: 16, fontWeight: '600' },
@@ -692,8 +737,8 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: '#FFB74D', borderRadius: 4,
     paddingHorizontal: 6, paddingVertical: 2,
   },
-  deviceType: { color: '#888', fontSize: 13, marginTop: 2 },
-  deviceIdText: { color: '#555', fontSize: 11, marginTop: 2 },
+  deviceType: { color: '#a0a0a0', fontSize: 13, marginTop: 2 },
+  deviceIdText: { color: '#a0a0a0', fontSize: 12, marginTop: 2 },
   deviceWarning: { color: '#FFB74D', fontSize: 11 },
   separator: { height: 1, backgroundColor: '#2a2a2a' },
 
@@ -711,7 +756,7 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   aboutTextMuted: {
-    color: '#666',
+    color: '#a0a0a0',
     fontSize: 11,
     marginTop: 8,
   },
@@ -734,5 +779,5 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     marginBottom: 40,
   },
-  versionText: { color: '#888', fontSize: 13 },
+  versionText: { color: '#a0a0a0', fontSize: 13 },
 });

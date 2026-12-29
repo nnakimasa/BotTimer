@@ -1,16 +1,15 @@
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
+import type { DeviceAction } from './settingsData';
 
 const TIMER_NOTIFICATION_ID = 'bottimer-timer-end';
 
-// 通知ハンドラ: 前景でも通知を表示する
+// 前景のとき：終了の知らせは画面と振動で伝えるので出さない。失敗の知らせは出す
 Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowBanner: true,
-    shouldShowList: true,
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-  }),
+  handleNotification: async n => {
+    const show = n.request.identifier !== TIMER_NOTIFICATION_ID;
+    return { shouldShowBanner: show, shouldShowList: show, shouldPlaySound: show, shouldSetBadge: false };
+  },
 });
 
 export async function ensureAndroidChannel(): Promise<void> {
@@ -46,7 +45,7 @@ export async function getNotificationPermission(): Promise<NotificationPermissio
 // endTime（絶対ms）にタイマー終了通知を予約。既存の予約はキャンセルしてから新規登録する。
 export async function scheduleTimerEndNotification(
   endTime: number,
-  bodyText: string,
+  endAction: DeviceAction,
 ): Promise<void> {
   await cancelTimerEndNotification();
   const seconds = Math.max(1, Math.round((endTime - Date.now()) / 1000));
@@ -54,7 +53,10 @@ export async function scheduleTimerEndNotification(
     identifier: TIMER_NOTIFICATION_ID,
     content: {
       title: 'BotTimer',
-      body: bodyText,
+      // アプリが裏にあるときに届くので、機器はまだ操作できていない
+      body: endAction === 'off' ? '時間になりました。機器はまだ切れていないことがあります。アプリを開くと、切る操作をします。'
+        : endAction === 'on' ? '時間になりました。アプリを開くと、機器を入れる操作をします。'
+        : '時間になりました。',
       sound: 'default',
       // iOS の通知中央でも表示されるよう interruption level を時間制 (timeSensitive) に
       interruptionLevel: 'timeSensitive',

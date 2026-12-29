@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import {
+  AccessibilityActionEvent,
   NativeScrollEvent,
   NativeSyntheticEvent,
   ScrollView,
@@ -23,6 +24,7 @@ interface ColumnProps {
 function WheelColumn({ values, selected, onChange, unitLabel, accessibilityLabel }: ColumnProps) {
   const scrollRef = useRef<ScrollView | null>(null);
   const lastValueRef = useRef(selected);
+  const readyRef = useRef(false); // 初めの位置に動かし終わるまで、値を変えない
 
   // 外部から value が変わったらスクロール位置を同期
   useEffect(() => {
@@ -40,13 +42,16 @@ function WheelColumn({ values, selected, onChange, unitLabel, accessibilityLabel
     if (index >= 0 && scrollRef.current) {
       requestAnimationFrame(() => {
         scrollRef.current?.scrollTo({ y: index * ITEM_HEIGHT, animated: false });
+        requestAnimationFrame(() => { readyRef.current = true; });
       });
     }
     // 初回のみ
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const onMomentumScrollEnd = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+  // 動いている間も値を合わせる。止まるのを待つと、すぐ「決定」を押したときに、見えている数字とずれる
+  const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (!readyRef.current) return;
     const y = e.nativeEvent.contentOffset.y;
     const index = Math.max(0, Math.min(values.length - 1, Math.round(y / ITEM_HEIGHT)));
     const v = values[index];
@@ -56,6 +61,12 @@ function WheelColumn({ values, selected, onChange, unitLabel, accessibilityLabel
     }
   };
 
+  // 読み上げを使う人は、上下のスワイプで1つずつ変える
+  const onAccessibilityAction = (e: AccessibilityActionEvent) => {
+    const step = e.nativeEvent.actionName === 'increment' ? 1 : -1;
+    onChange(values[(values.indexOf(selected) + step + values.length) % values.length]);
+  };
+
   return (
     <View style={styles.columnWrap}>
       <ScrollView
@@ -63,10 +74,15 @@ function WheelColumn({ values, selected, onChange, unitLabel, accessibilityLabel
         showsVerticalScrollIndicator={false}
         snapToInterval={ITEM_HEIGHT}
         decelerationRate="fast"
-        onMomentumScrollEnd={onMomentumScrollEnd}
+        onScroll={onScroll}
+        onMomentumScrollEnd={onScroll}
+        scrollEventThrottle={16}
         contentContainerStyle={{ paddingVertical: VERTICAL_PADDING }}
         accessibilityLabel={accessibilityLabel}
+        accessible
         accessibilityRole="adjustable"
+        accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+        onAccessibilityAction={onAccessibilityAction}
         accessibilityValue={{ text: `${selected}${unitLabel}` }}
       >
         {values.map(v => (
@@ -86,7 +102,7 @@ function WheelColumn({ values, selected, onChange, unitLabel, accessibilityLabel
 
 interface Props {
   totalSeconds: number;
-  onChange: (totalSeconds: number) => void;
+  onChange: (update: (totalSeconds: number) => number) => void;
   showHours?: boolean;
 }
 
@@ -95,9 +111,10 @@ export default function DurationPicker({ totalSeconds, onChange, showHours = tru
   const m = Math.floor((totalSeconds % 3600) / 60);
   const s = totalSeconds % 60;
 
-  const setH = (newH: number) => onChange(newH * 3600 + m * 60 + s);
-  const setM = (newM: number) => onChange(h * 3600 + newM * 60 + s);
-  const setS = (newS: number) => onChange(h * 3600 + m * 60 + newS);
+  // 2つの列を続けて動かしても、片方が古い値に戻らないように、今の値から計算する
+  const setH = (v: number) => onChange(t => v * 3600 + (t % 3600));
+  const setM = (v: number) => onChange(t => Math.floor(t / 3600) * 3600 + v * 60 + (t % 60));
+  const setS = (v: number) => onChange(t => t - (t % 60) + v);
 
   const hours = Array.from({ length: 24 }, (_, i) => i);
   const minutes = Array.from({ length: 60 }, (_, i) => i);
@@ -157,7 +174,7 @@ const styles = StyleSheet.create({
   },
   itemText: {
     fontSize: 24,
-    color: '#777',
+    color: '#a0a0a0',
     fontVariant: ['tabular-nums'],
   },
   itemTextSelected: {
@@ -173,7 +190,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   unitLabel: {
-    color: '#888',
+    color: '#a0a0a0',
     fontSize: 12,
   },
   selectionIndicator: {

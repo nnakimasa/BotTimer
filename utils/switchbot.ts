@@ -1,6 +1,6 @@
-import CryptoJS from 'crypto-js';
 import { DeviceAction } from './storage';
 import { checkResponse, SwitchBotError } from './apiResult';
+import { signRequest } from './sign';
 
 // EXPO_PUBLIC_TEST_API は、クラウドの自動試験だけで使う偽物の接続先（app.config.js が、配る物への混入を止める）
 const BASE_URL = process.env.EXPO_PUBLIC_TEST_API || 'https://api.switch-bot.com/v1.1';
@@ -62,10 +62,9 @@ export const SUPPORTED_REMOTE_TYPES: ReadonlySet<string> = new Set([
 function buildHeaders(token: string, secret: string) {
   const t = Date.now().toString();
   const nonce = Math.random().toString(36).substring(2, 15);
-  const sign = CryptoJS.HmacSHA256(token + t + nonce, secret).toString(CryptoJS.enc.Base64);
   return {
     Authorization: token,
-    sign,
+    sign: signRequest(token, secret, t, nonce),
     t,
     nonce,
     'Content-Type': 'application/json',
@@ -126,6 +125,7 @@ export async function runAction(
     await delayMs(300);
     return;
   }
+  if (!token || !secret || !deviceId) throw new SwitchBotError('setup', 'missing settings');
   await sendCommand(token, secret, deviceId, action === 'on' ? 'turnOn' : 'turnOff');
 }
 
@@ -158,16 +158,12 @@ export async function getDevices(
   }
   const json = await request('/devices', token, secret);
 
-  const physical = (json.body?.deviceList ?? []) as Array<{
-    deviceId: string;
-    deviceName: string;
-    deviceType: string;
-  }>;
-  const infrared = (json.body?.infraredRemoteList ?? []) as Array<{
-    deviceId: string;
-    deviceName: string;
-    remoteType: string;
-  }>;
+  // 形の違う返事を、そのまま画面に渡さない
+  const rows = <K extends string>(v: unknown, typeKey: K) => (Array.isArray(v) ? v : [])
+    .filter(d => typeof d?.deviceId === 'string' && typeof d?.deviceName === 'string')
+    .map(d => ({ deviceId: d.deviceId, deviceName: d.deviceName, [typeKey]: String(d[typeKey] ?? '') }) as Record<K | 'deviceId' | 'deviceName', string>);
+  const physical = rows(json.body?.deviceList, 'deviceType');
+  const infrared = rows(json.body?.infraredRemoteList, 'remoteType');
 
   const physicalDevices: SwitchBotDevice[] = physical.map(d => ({
     deviceId: d.deviceId,

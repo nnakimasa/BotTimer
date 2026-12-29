@@ -19,6 +19,7 @@ As this is an individual project, a response may take a few days. I will do my b
 
 BotTimer communicates only with the official SwitchBot API (`api.switch-bot.com`) over HTTPS.  
 Version 1.0.0 also contacts the Expo update service (`u.expo.dev`) at launch to check for app updates; no SwitchBot credentials are sent there.  
+From version 1.1.0 this is removed. The Android version instead reads a small version file from the project's GitHub Pages site at launch.  
 It does not use analytics SDKs, and the developer does not receive any personal data through the app.
 
 ## Non-Security Support

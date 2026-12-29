@@ -1,60 +1,12 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { loadCredentials, writeCredentials } from './credentials';
 import { secureBox } from './secureBox';
+import { cleanSettings, DeviceAction, migrateLegacyMinutes, parseRecord, parseTarget, Settings, TimerTarget } from './settingsData';
 
-export type DeviceAction = 'on' | 'off' | 'none';
-
-export interface Settings {
-  token: string;
-  secret: string;
-  deviceId: string;
-  deviceName: string;
-  initialSeconds: number;
-  quickAdjustSeconds: number;
-  warningSeconds: number;
-  lockMode: boolean;
-  intervalSeconds: number;
-  startAction: DeviceAction;
-  endAction: DeviceAction;
-  demoMode: boolean;
-}
-
-export const DEFAULT_SETTINGS: Settings = {
-  token: '',
-  secret: '',
-  deviceId: '',
-  deviceName: '',
-  initialSeconds: 60 * 60,        // 1時間
-  quickAdjustSeconds: 5 * 60,     // 5分
-  warningSeconds: 5 * 60,         // 5分
-  lockMode: false,
-  intervalSeconds: 15 * 60,       // 15分
-  startAction: 'on',
-  endAction: 'off',
-  demoMode: false,
-};
+export * from './settingsData';
 
 const SETTINGS_KEY = 'settings';
 const END_TIME_KEY = 'end_time';
-
-// 旧形式（*Minutes）から新形式（*Seconds）への自動移行。
-// 既存のローカルデータを失わせず、初回読み込み時に変換して保存し直す。
-function migrateLegacyMinutes(raw: Record<string, unknown>): Record<string, unknown> {
-  const migrated = { ...raw };
-  const pairs: Array<[string, string]> = [
-    ['initialMinutes', 'initialSeconds'],
-    ['quickAdjustMinutes', 'quickAdjustSeconds'],
-    ['warningMinutes', 'warningSeconds'],
-    ['intervalMinutes', 'intervalSeconds'],
-  ];
-  for (const [oldKey, newKey] of pairs) {
-    if (migrated[newKey] === undefined && typeof migrated[oldKey] === 'number') {
-      migrated[newKey] = (migrated[oldKey] as number) * 60;
-    }
-    delete migrated[oldKey];
-  }
-  return migrated;
-}
 
 const savePlain = (plain: Record<string, unknown>) =>
   AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify(plain));
@@ -70,10 +22,10 @@ function inOrder<T>(job: () => Promise<T>): Promise<T> {
 // 安全な場所を読めないときは例外を投げる。空のトークンとして扱うと、保存で上書きしてしまうため。
 export function getSettings(): Promise<Settings> {
   return inOrder(async () => {
-    const text = await AsyncStorage.getItem(SETTINGS_KEY);
-    const raw = text ? migrateLegacyMinutes(JSON.parse(text)) : null;
+    const saved = parseRecord(await AsyncStorage.getItem(SETTINGS_KEY));
+    const raw = saved && migrateLegacyMinutes(saved);
     const credentials = await loadCredentials(raw, secureBox, savePlain);
-    return { ...DEFAULT_SETTINGS, ...raw, ...credentials };
+    return { ...cleanSettings(raw), ...credentials };
   });
 }
 
@@ -88,11 +40,8 @@ export function saveSettings(s: Settings): Promise<void> {
 
 export function clearCredentials(): Promise<void> {
   return inOrder(async () => {
-    const text = await AsyncStorage.getItem(SETTINGS_KEY);
-    if (text) {
-      const { token: _t, secret: _s, ...plain } = JSON.parse(text);
-      await savePlain(plain);
-    }
+    const { token: _t, secret: _s, ...plain } = parseRecord(await AsyncStorage.getItem(SETTINGS_KEY)) ?? {};
+    await savePlain(plain);
     await writeCredentials(secureBox, { token: '', secret: '' });
   });
 }
@@ -102,8 +51,8 @@ export interface PendingAction { deviceId: string; action: Exclude<DeviceAction,
 const PENDING_KEY = 'pending_action';
 
 export async function getPendingAction(): Promise<PendingAction | null> {
-  const raw = await AsyncStorage.getItem(PENDING_KEY);
-  return raw ? JSON.parse(raw) : null;
+  const t = parseTarget(await AsyncStorage.getItem(PENDING_KEY));
+  return t && t.action !== 'none' ? { ...t, action: t.action } : null;
 }
 export async function setPendingAction(p: PendingAction | null): Promise<void> {
   if (p) await AsyncStorage.setItem(PENDING_KEY, JSON.stringify(p));
@@ -129,8 +78,18 @@ export async function setEndTime(t: number): Promise<void> {
   await AsyncStorage.setItem(END_TIME_KEY, t.toString());
 }
 
+// 終了時刻と、終わったときに操作する機器を、一緒に残す
+const TARGET_KEY = 'timer_target';
+export async function saveRunningTimer(endTime: number, target: TimerTarget): Promise<void> {
+  await AsyncStorage.multiSet([[TARGET_KEY, JSON.stringify(target)], [END_TIME_KEY, endTime.toString()]]);
+}
+
+export async function getTimerTarget(): Promise<TimerTarget | null> {
+  return parseTarget(await AsyncStorage.getItem(TARGET_KEY));
+}
+
 export async function clearEndTime(): Promise<void> {
-  await AsyncStorage.removeItem(END_TIME_KEY);
+  await AsyncStorage.multiRemove([END_TIME_KEY, TARGET_KEY]);
 }
 
 const INTERVAL_END_TIME_KEY = 'interval_end_time';

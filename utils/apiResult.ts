@@ -1,6 +1,6 @@
 // SwitchBot API の返事の見分け方。画面や部品に頼らないので、このファイルだけで試験できる。
 
-export type FailureKind = 'auth' | 'limit' | 'offline' | 'device' | 'timeout' | 'network' | 'server';
+export type FailureKind = 'setup' | 'late' | 'auth' | 'limit' | 'offline' | 'device' | 'timeout' | 'network' | 'server';
 
 export class SwitchBotError extends Error {
   kind: FailureKind;
@@ -31,6 +31,8 @@ export function failureKind(e: unknown): FailureKind {
 // 1日の上限を超えたときも SwitchBot は Unauthorized を返すため、auth は両方の可能性を伝える。
 export function failureMessage(kind: FailureKind): string {
   switch (kind) {
+    case 'setup': return '設定にトークンか機器がありません。設定を確かめてください。';
+    case 'late': return '終了時刻を過ぎてからアプリを開いたので、自動では入れませんでした。';
     case 'auth': return 'トークンとシークレットが違うか、SwitchBot の1日の利用上限を超えています。';
     case 'limit': return 'SwitchBot の利用上限を超えています。時間をおいて試してください。';
     case 'offline': return '機器かハブがオフラインです。電源と Wi-Fi を確かめてください。';
@@ -49,7 +51,7 @@ export function isInfraredId(deviceId: string): boolean {
 // 自動でもう一度送ってよい失敗か。
 // 赤外線はオンとオフが同じ信号の機器があり、届いたか分からないまま送り直すと、逆にオンになりうる。
 export function canRetry(kind: FailureKind, infrared: boolean): boolean {
-  if (kind === 'auth' || kind === 'limit' || kind === 'device') return false;
+  if (kind === 'setup' || kind === 'late' || kind === 'auth' || kind === 'limit' || kind === 'device') return false;
   if (infrared) return kind === 'offline';
   return true;
 }

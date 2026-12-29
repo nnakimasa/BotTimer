@@ -15,7 +15,7 @@ appId: io.github.nnakimasa.bottimer
 - inputText: "TESTSECRET"
 - hideKeyboard: { optional: true }
 - takeScreenshot: 2_token
-- tapOn: "保存"
+- tapOn: "決定"
 - tapOn: { text: "Not Now|今はしない", optional: true } # iPhone の「パスワードを保存しますか」
 - assertVisible: "APIトークン・シークレットを変更"
 - tapOn: "デバイスを選択"

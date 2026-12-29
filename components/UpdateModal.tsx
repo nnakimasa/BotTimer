@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Linking, Modal, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
+import { Modal, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
+import { openLink } from '../utils/openLink';
 import { DOWNLOAD_URL, muteUpdate } from '../utils/updateNotice';
 
 export default function UpdateModal({ version, onClose }: { version: string; onClose: () => void }) {
@@ -23,7 +24,7 @@ export default function UpdateModal({ version, onClose }: { version: string; onC
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.now}
-            onPress={() => { Linking.openURL(DOWNLOAD_URL); close(); }}
+            onPress={() => { openLink(DOWNLOAD_URL); close(); }}
             accessibilityRole="button"
           >
             <Text style={styles.nowText}>今すぐ更新する</Text>
@@ -43,6 +44,6 @@ const styles = StyleSheet.create({
   rowText: { color: '#ddd', fontSize: 14, flex: 1 },
   later: { minHeight: 48, alignItems: 'center', justifyContent: 'center' },
   laterText: { color: '#ddd', fontSize: 16 },
-  now: { backgroundColor: '#27ae60', borderRadius: 12, minHeight: 52, alignItems: 'center', justifyContent: 'center' },
+  now: { backgroundColor: '#1E8449', borderRadius: 12, minHeight: 52, alignItems: 'center', justifyContent: 'center' },
   nowText: { color: '#fff', fontSize: 17, fontWeight: 'bold' },
 });

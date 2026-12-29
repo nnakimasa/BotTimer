@@ -7,20 +7,24 @@ import {
   clearEndTime,
   clearIntervalEndTime,
   DEFAULT_SETTINGS,
+  DeviceAction,
   getEndTime,
   getIntervalEndTime,
   getPendingAction,
   getSettings,
+  getTimerTarget,
+  mayCatchUp,
   PendingAction,
-  setEndTime,
+  saveRunningTimer,
   setIntervalEndTime,
   setPendingAction,
   Settings,
+  targetOf,
+  TimerTarget,
 } from '../utils/storage';
 import { runAction } from '../utils/switchbot';
 import { canRetry, FailureKind, failureKind, failureMessage, isInfraredId } from '../utils/apiResult';
 import { runWithRetry } from '../utils/retry';
-import { DeviceAction } from '../utils/storage';
 import {
   cancelTimerEndNotification,
   getNotificationPermission,
@@ -41,17 +45,6 @@ function fmt(sec: number): string {
 }
 function pad(n: number): string { return String(n).padStart(2, '0'); }
 
-// VoiceOver 用の読み上げラベル（HH:MM:SS を人間語に変換）
-function fmtSpeech(sec: number): string {
-  const h = Math.floor(sec / 3600);
-  const m = Math.floor((sec % 3600) / 60);
-  const s = sec % 60;
-  const parts: string[] = [];
-  if (h > 0) parts.push(`${h}時間`);
-  if (m > 0) parts.push(`${m}分`);
-  if (s > 0 || parts.length === 0) parts.push(`${s}秒`);
-  return parts.join('');
-}
 
 function actionErrorLabel(action: DeviceAction): string {
   return action === 'on' ? 'ON失敗' : 'OFF失敗';
@@ -116,6 +109,8 @@ export default function TimerScreen({ onOpenSettings, settingsVersion, ready, up
   const endJobIdRef = useRef(0);                             // 増やすと、前の終了操作のやり直しが止まる
   const endJobActiveRef = useRef(false);
   const endAttemptRef = useRef<Promise<void> | null>(null);  // いま送っている1回分
+  const finishRef = useRef<Promise<void> | null>(null);      // 終了・停止の記録の書き込み
+  const targetRef = useRef<TimerTarget | null>(null);        // 動いているタイマーが、最後に操作する機器
 
   useEffect(() => {
     getSettings().then(s => {
@@ -154,9 +149,10 @@ export default function TimerScreen({ onOpenSettings, settingsVersion, ready, up
 
   // 終了・停止の操作を始める。先に「まだ終わっていない」と記録するので、途中でアプリが止まっても分かる。
   // 記録できた時点で戻り、送信とやり直しは後ろで続ける。
-  async function beginEndAction(s: Settings) {
-    if (s.endAction === 'none' || (!s.demoMode && (!s.token || !s.secret || !s.deviceId))) { releaseWake(); return; }
-    await sendPending({ deviceId: s.deviceId, action: s.endAction, demoMode: s.demoMode }, s);
+  // 操作する機器は、始めたときに決めた物。途中で設定を変えても、別の機器を操作しない。
+  async function beginEndAction(target: TimerTarget, s: Settings) {
+    if (target.action === 'none') { releaseWake(); return; }
+    await sendPending({ ...target, action: target.action }, s);
   }
 
   async function sendPending(pending: PendingAction, s: Settings) {
@@ -164,7 +160,7 @@ export default function TimerScreen({ onOpenSettings, settingsVersion, ready, up
     const isCancelled = () => endJobIdRef.current !== id;
     endJobActiveRef.current = true;
     setEndFailure(null);
-    await setPendingAction(pending);
+    await setPendingAction(pending).catch(() => {}); // 記録できなくても、操作は送る
     (async () => {
       const infrared = isInfraredId(pending.deviceId);
       const result = await runWithRetry(
@@ -184,7 +180,7 @@ export default function TimerScreen({ onOpenSettings, settingsVersion, ready, up
       endJobActiveRef.current = false;
       setRetrying(false);
       if (result.ok) {
-        await setPendingAction(null);
+        await setPendingAction(null).catch(() => {});
       } else if ('kind' in result) {
         setEndFailure({ pending, kind: result.kind });
         Vibration.vibrate([0, 800, 300, 800, 300, 800]);
@@ -210,7 +206,7 @@ export default function TimerScreen({ onOpenSettings, settingsVersion, ready, up
 
   // 起動時・復帰時の状態リカバリ。endTime が経過済みなら追いつき API を実行する。
   const recoverState = React.useCallback(async () => {
-    if (isRecoveringRef.current) return; // 起動時と復帰時が重なっても、1回だけ
+    if (isRecoveringRef.current || isStartingRef.current) return; // 起動時と復帰時、始めている途中が重なっても、1回だけ
     isRecoveringRef.current = true;
     try { await recoverOnce(); }
     catch { setApiError(SETTINGS_ERROR); }
@@ -218,6 +214,7 @@ export default function TimerScreen({ onOpenSettings, settingsVersion, ready, up
   }, []);
 
   async function recoverOnce() {
+    await finishRef.current; // 終わったばかりの記録を書いている途中なら、待つ（同じ操作を2回送らない）
     // 前回の終了操作の結果が分からないまま残っていれば、画面で知らせる
     if (!endJobActiveRef.current) {
       const left = await getPendingAction();
@@ -227,6 +224,7 @@ export default function TimerScreen({ onOpenSettings, settingsVersion, ready, up
     if (et) {
       if (et > Date.now()) {
         // タイマー継続中: 再開
+        targetRef.current = await getTimerTarget();
         endTimeRef.current = et;
         isRunningRef.current = true;
         setIsRunning(true);
@@ -238,7 +236,14 @@ export default function TimerScreen({ onOpenSettings, settingsVersion, ready, up
       const s = await getSettings();
       settingsRef.current = s;
       setSettings(s);
-      await beginEndAction(s);
+      const target = (await getTimerTarget()) ?? targetOf(s);
+      if (target.action === 'on' && !mayCatchUp('on', Date.now() - et)) {
+        const pending: PendingAction = { ...target, action: 'on' };
+        await setPendingAction(pending);
+        setEndFailure({ pending, kind: 'late' });
+      } else {
+        await beginEndAction(target, s);
+      }
       await clearEndTime();
       await cancelTimerEndNotification();
 
@@ -317,12 +322,14 @@ export default function TimerScreen({ onOpenSettings, settingsVersion, ready, up
     }, 500);
   }
 
-  async function handleMainTimerEnd() {
+  function handleMainTimerEnd() {
     if (isEndingRef.current) return;
     isEndingRef.current = true;
     if (mainTimerRef.current) { clearInterval(mainTimerRef.current); mainTimerRef.current = null; }
 
     const s = settingsRef.current;
+    const target = targetRef.current ?? targetOf(s);
+    targetRef.current = null;
     const willStartInterval = s.lockMode && s.intervalSeconds > 0;
 
     Vibration.vibrate([0, 500, 200, 500, 200, 500]);
@@ -343,9 +350,11 @@ export default function TimerScreen({ onOpenSettings, settingsVersion, ready, up
       isEndingRef.current = false;
 
       // ストレージ整合性のため clearEndTime → setIntervalEndTime の順
-      await beginEndAction(s);
-      await clearEndTime();
-      await setIntervalEndTime(et);
+      finishRef.current = (async () => {
+        await beginEndAction(target, s);
+        await clearEndTime();
+        await setIntervalEndTime(et);
+      })().catch(() => {});
     } else {
       // インターバル無し: 停止して初期値に戻す
       isRunningRef.current = false;
@@ -353,8 +362,7 @@ export default function TimerScreen({ onOpenSettings, settingsVersion, ready, up
       setRemaining(s.initialSeconds);
       isEndingRef.current = false;
 
-      await beginEndAction(s);
-      await clearEndTime();
+      finishRef.current = beginEndAction(target, s).then(clearEndTime).catch(() => {});
     }
   }
 
@@ -368,7 +376,7 @@ export default function TimerScreen({ onOpenSettings, settingsVersion, ready, up
   }
 
   async function handleStart() {
-    if (isStartingRef.current || isRunningRef.current) return; // 続けて押されても1回だけ
+    if (isStartingRef.current || isRunningRef.current || isRecoveringRef.current) return; // 続けて押されても1回だけ
     isStartingRef.current = true;
     try { await startTimer(); }
     catch { Alert.alert('エラー', SETTINGS_ERROR); }
@@ -381,55 +389,81 @@ export default function TimerScreen({ onOpenSettings, settingsVersion, ready, up
       Alert.alert('設定が必要です', 'APIトークン・シークレット・デバイスIDを設定してください');
       return;
     }
+    if (remaining <= 0) {
+      Alert.alert('時間が0です', '時間を足してから、スタートしてください。');
+      return;
+    }
     setApiError(null);
     // 前の終了操作のやり直しを止める。送っている途中の1回は待つ（つけた直後に切れるのを防ぐ）
+    await finishRef.current;
     endJobIdRef.current++;
     endJobActiveRef.current = false;
     setRetrying(false);
     await endAttemptRef.current?.catch(() => {});
+
+    // 機器を入れる前に、終了時刻と相手を記録する。入れた直後にアプリが止まっても、切り忘れない。
+    const target = targetOf(s);
+    await saveRunningTimer(Date.now() + remaining * 1000, target);
     if (s.startAction !== 'none') {
       try { await runAction(s.token, s.secret, s.deviceId, s.startAction, s.demoMode); }
-      catch (e) {
-        const kind = failureKind(e);
-        setApiError(actionErrorLabel(s.startAction));
-        const left = await getPendingAction();
-        if (left) setEndFailure({ pending: left, kind: null });
-        const unsure = s.startAction === 'on' && (kind === 'timeout' || kind === 'network' || kind === 'server')
-          ? '\n\nタイマーは始まっていません。機器がついていたら、手で切ってください。' : '';
-        Alert.alert('スタートできませんでした', failureMessage(kind) + unsure);
-        releaseWake();
-        return;
-      }
+      catch (e) { await startFailed(s, target, failureKind(e)); return; }
     }
-    await setPendingAction(null);
-    setEndFailure(null);
 
+    // ここから先は、機器がもう入っている。記録などに失敗しても、必ず数え始める。
     const et = Date.now() + remaining * 1000;
+    targetRef.current = target;
     endTimeRef.current = et;
-    await setEndTime(et);
-    await activateKeepAwakeAsync(WAKE_TAG);
     isRunningRef.current = true;
     setIsRunning(true);
     startMainCountdown();
-    // バックグラウンド到達時のためにローカル通知を予約
-    scheduleTimerEndNotification(et, 'タイマーが終了しました。タップしてアプリを開いてください。')
-      .catch(() => { /* 通知未許可時は無視 */ });
+    await saveRunningTimer(et, target).catch(() => {});
+    await activateKeepAwakeAsync(WAKE_TAG).catch(() => {});
+    // 前に切れなかった機器が別の物なら、その知らせは残す
+    const left = await getPendingAction().catch(() => null);
+    if (left && left.deviceId !== s.deviceId) {
+      setEndFailure({ pending: left, kind: null });
+    } else {
+      setEndFailure(null);
+      await setPendingAction(null).catch(() => {});
+    }
+    // 画面に出していないときのために、通知を予約する
+    scheduleTimerEndNotification(et, target.action).catch(() => { /* 通知未許可時は無視 */ });
   }
 
-  async function handleStop() {
+  async function startFailed(s: Settings, target: TimerTarget, kind: FailureKind) {
+    await clearEndTime().catch(() => {});
+    setApiError(actionErrorLabel(s.startAction));
+    // 入ったかどうか分からない失敗では、機器がついたままかもしれない。「もう一度切る」を出す
+    const unsure = s.startAction === 'on' && target.action === 'off' && (kind === 'timeout' || kind === 'network' || kind === 'server');
+    const left = await getPendingAction().catch(() => null);
+    if (unsure && !(left && left.deviceId !== s.deviceId)) {
+      const pending: PendingAction = { ...target, action: 'off' };
+      await setPendingAction(pending).catch(() => {});
+      setEndFailure({ pending, kind });
+    } else if (left) {
+      setEndFailure({ pending: left, kind: null });
+    }
+    Alert.alert('スタートできませんでした', failureMessage(kind)
+      + (unsure ? '\n\nタイマーは始まっていません。機器がついていたら、「もう一度切る」か手で切ってください。' : ''));
+    releaseWake();
+  }
+
+  function handleStop() {
     if (mainTimerRef.current) { clearInterval(mainTimerRef.current); mainTimerRef.current = null; }
     isRunningRef.current = false;
     setIsRunning(false);
     setApiError(null);
-    await beginEndAction(settingsRef.current);
-    await clearEndTime();
-    await cancelTimerEndNotification();
+    const s = settingsRef.current;
+    const target = targetRef.current ?? targetOf(s);
+    targetRef.current = null;
+    finishRef.current = beginEndAction(target, s).then(clearEndTime).catch(() => {});
+    cancelTimerEndNotification();
   }
 
-  async function handleReset() {
-    if (isRunningRef.current) await handleStop();
-    const s = await reloadSettings();
-    setRemaining(s.initialSeconds);
+  function handleReset() {
+    if (isRunningRef.current) handleStop();
+    setRemaining(settingsRef.current.initialSeconds);
+    reloadSettings().then(s => { if (!isRunningRef.current) setRemaining(s.initialSeconds); }).catch(() => {});
   }
 
   function adjust(deltaSec: number) {
@@ -438,28 +472,19 @@ export default function TimerScreen({ onOpenSettings, settingsVersion, ready, up
     if (isRunningRef.current) {
       const newEnd = Date.now() + newRem * 1000;
       endTimeRef.current = newEnd;
-      setEndTime(newEnd);
+      const target = targetRef.current ?? targetOf(settingsRef.current);
+      targetRef.current = target;
+      saveRunningTimer(newEnd, target).catch(() => {});
       if (newRem === 0) {
         handleMainTimerEnd();
       } else {
         // 終了時刻が変わったので通知を再スケジュール
-        scheduleTimerEndNotification(newEnd, 'タイマーが終了しました。タップしてアプリを開いてください。')
+        scheduleTimerEndNotification(newEnd, target.action)
           .catch(() => { /* 通知未許可時は無視 */ });
       }
     }
     // 警告残り時間など設定変更を即時反映させるためバックグラウンドで再読み込み
     reloadSettings().catch(() => {});
-  }
-
-  async function beginIntervalTimer(durationSec: number) {
-    const et = Date.now() + durationSec * 1000;
-    intervalEndTimeRef.current = et;
-    await setIntervalEndTime(et);
-    await activateKeepAwakeAsync(WAKE_TAG);
-    isIntervalRunningRef.current = true;
-    setIsIntervalRunning(true);
-    setIntervalRemaining(durationSec);
-    startIntervalCountdown();
   }
 
   function startIntervalCountdown() {
@@ -482,16 +507,6 @@ export default function TimerScreen({ onOpenSettings, settingsVersion, ready, up
     isIntervalEndingRef.current = false;
     setRemaining(settingsRef.current.initialSeconds);
     Vibration.vibrate([0, 300, 200, 300]);
-  }
-
-  async function stopIntervalTimer() {
-    if (intervalTimerRef.current) { clearInterval(intervalTimerRef.current); intervalTimerRef.current = null; }
-    await clearIntervalEndTime();
-    deactivateKeepAwake(WAKE_TAG);
-    isIntervalRunningRef.current = false;
-    setIsIntervalRunning(false);
-    setIntervalRemaining(0);
-    setRemaining(settingsRef.current.initialSeconds);
   }
 
   // ---- 表示ロジック ----
@@ -525,19 +540,35 @@ export default function TimerScreen({ onOpenSettings, settingsVersion, ready, up
   const subColor = onLight ? '#666' : '#aaa';
   const qs = settings.quickAdjustSeconds;
 
-  const showAdjustButtons = !lock && !isIntervalRunning;
+  const failing = !!endFailure || retrying;
+  const isShort = !isLandscape && height < 700; // 小さいスマホ。ボタンを小さくして、はみ出さないようにする
+  // 小さい画面で失敗を知らせている間は、「もう一度切る」と「停止」を優先し、時間の調整を隠す
+  const showAdjustButtons = !lock && !isIntervalRunning && !(failing && isShort);
   const showReset = !lock && !isIntervalRunning;
 
-  const baseFontSize = isLandscape ? 120 : 81;
+  // 横向きは高さ、縦向きは幅に合わせる。大きいままだと、数字の下や左右が欠ける
+  const baseFontSize = isLandscape
+    ? (failing ? 56 : Math.max(56, Math.min(120, Math.round((height - 285) / 1.2))))
+    : Math.min(81, Math.round(width * 0.2));
   // ロック中カウントダウン時（ボタンなし）は1.3倍。adjustsFontSizeToFit で幅を超えたら自動縮小
   const timerFontSize = (lock && isRunning) ? Math.round(baseFontSize * 1.3) : baseFontSize;
 
   const displaySec = isIntervalRunning ? intervalRemaining : remaining;
-  const timerA11yLabel = `${isIntervalRunning ? 'インターバル残り' : '残り時間'} ${fmtSpeech(displaySec)}`;
+  const timerA11yLabel = `${isIntervalRunning ? 'インターバル残り' : '残り時間'} ${formatHMSJapanese(displaySec)}`;
 
   const timerArea = (
     <View style={styles.timerWrap}>
-      {/* タイマーテキストのみ flex で中央固定。他ラベルは absolute で重ねる */}
+      {/* 上下の説明は、出ていないときも場所を空けておく。数字が動かず、重ならない */}
+      <Text style={[styles.timerLabel, styles.timerLabelTop, {
+        color: isIntervalRunning ? '#7A5900' : isWarning ? '#fff' : subColor,
+      }]} numberOfLines={1}>
+        {isIntervalRunning ? 'インターバル中' : isRunning ? actionRunningLabel(settings.startAction) : ''}
+        {apiError && (
+          <Text style={[styles.errorLabel, onLight && { color: '#B71C1C' }]}>
+            {(isRunning || isIntervalRunning) ? '  ' : ''}⚠ {apiError}
+          </Text>
+        )}
+      </Text>
       <Text
         style={[styles.timerText, {
           color: isIntervalRunning ? '#333' : textColor,
@@ -550,33 +581,13 @@ export default function TimerScreen({ onOpenSettings, settingsVersion, ready, up
       >
         {fmt(displaySec)}
       </Text>
-
-      {/* 上部ラベル: absolute なのでタイマー位置に影響しない */}
-      {(isRunning || isIntervalRunning || apiError) && (
-        <Text style={[styles.timerLabelTop, {
-          color: isIntervalRunning ? '#B8860B' : subColor,
-        }]} numberOfLines={1}>
-          {isIntervalRunning ? 'インターバル中' : isRunning ? actionRunningLabel(settings.startAction) : ''}
-          {apiError && (
-            <Text style={styles.errorLabel}>
-              {(isRunning || isIntervalRunning) ? '  ' : ''}⚠ {apiError}
-            </Text>
-          )}
-        </Text>
-      )}
-
-      {/* 下部ラベル: absolute なのでタイマー位置に影響しない */}
-      {(isWarning || (lock && isRunning) || isIntervalRunning) && (
-        <Text style={[styles.timerLabelBottom, {
-          color: isWarning ? '#FFCDD2'
-            : isIntervalRunning ? '#888'
-            : subColor,
-        }]}>
-          {isWarning ? 'まもなく終了'
-            : isIntervalRunning ? '次のスタートまでお待ちください'
-            : '設定からロックを解除すると停止できます'}
-        </Text>
-      )}
+      <Text style={[styles.timerLabel, {
+        color: isWarning ? '#FFCDD2' : isIntervalRunning ? '#666' : subColor,
+      }]} numberOfLines={1} adjustsFontSizeToFit>
+        {isWarning ? 'まもなく終了'
+          : isIntervalRunning ? '次のスタートまでお待ちください'
+          : lock && isRunning ? '設定からロックを解除すると停止できます' : ''}
+      </Text>
     </View>
   );
 
@@ -590,19 +601,19 @@ export default function TimerScreen({ onOpenSettings, settingsVersion, ready, up
           activeOpacity={0.8}
           accessibilityRole="button"
           accessibilityLabel="停止"
-          accessibilityHint="タイマーを停止して機器をオフにします"
+          accessibilityHint="タイマーを止めて、終了時の操作をします"
         >
           <Text style={[styles.mainBtnText, { fontSize: 20 }]}>停止</Text>
         </TouchableOpacity>
       )}
       {!isRunning && !isIntervalRunning && (
         <TouchableOpacity
-          style={[styles.mainBtn, { backgroundColor: '#27ae60', width: 110, height: 110, borderRadius: 55 }]}
+          style={[styles.mainBtn, { backgroundColor: '#1E8449', width: 110, height: 110, borderRadius: 55 }]}
           onPress={handleStart}
           activeOpacity={0.8}
           accessibilityRole="button"
           accessibilityLabel="スタート"
-          accessibilityHint="タイマーを開始して機器をオンにします"
+          accessibilityHint="開始時の操作をして、タイマーを始めます"
         >
           <Text style={[styles.mainBtnText, { fontSize: 20 }]}>スタート</Text>
         </TouchableOpacity>
@@ -661,15 +672,15 @@ export default function TimerScreen({ onOpenSettings, settingsVersion, ready, up
           ))}
         </View>
       )}
-      <View style={styles.buttonsRow}>
+      <View style={[styles.buttonsRow, isShort && styles.buttonsRowShort]}>
         {showReset && (
           <TouchableOpacity
-            style={styles.resetBtn}
+            style={[styles.resetBtn, isShort && styles.resetBtnShort]}
             onPress={handleReset}
             activeOpacity={0.8}
             accessibilityRole="button"
             accessibilityLabel="リセット"
-            accessibilityHint="タイマーを初期時間に戻します"
+            accessibilityHint={isRunning ? 'タイマーを止めて、終了時の操作をします' : 'タイマーを初期時間に戻します'}
           >
             <Text style={styles.resetBtnIcon} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">↺</Text>
             <Text style={styles.resetBtnLabel} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">リセット</Text>
@@ -677,31 +688,31 @@ export default function TimerScreen({ onOpenSettings, settingsVersion, ready, up
         )}
         {isRunning && !lock && (
           <TouchableOpacity
-            style={[styles.mainBtn, { backgroundColor: '#c0392b' }]}
+            style={[styles.mainBtn, isShort && styles.mainBtnShort, { backgroundColor: '#c0392b' }]}
             onPress={handleStop}
             activeOpacity={0.8}
             accessibilityRole="button"
             accessibilityLabel="停止"
-            accessibilityHint="タイマーを停止して機器をオフにします"
+            accessibilityHint="タイマーを止めて、終了時の操作をします"
           >
             <Text style={styles.mainBtnText}>停止</Text>
           </TouchableOpacity>
         )}
         {!isRunning && !isIntervalRunning && (
           <TouchableOpacity
-            style={[styles.mainBtn, { backgroundColor: '#27ae60' }]}
+            style={[styles.mainBtn, isShort && styles.mainBtnShort, { backgroundColor: '#1E8449' }]}
             onPress={handleStart}
             activeOpacity={0.8}
             accessibilityRole="button"
             accessibilityLabel="スタート"
-            accessibilityHint="タイマーを開始して機器をオンにします"
+            accessibilityHint="開始時の操作をして、タイマーを始めます"
           >
             <Text style={styles.mainBtnText}>スタート</Text>
           </TouchableOpacity>
         )}
         {isIntervalRunning && !lock && (
           <TouchableOpacity
-            style={[styles.mainBtn, { backgroundColor: '#555' }]}
+            style={[styles.mainBtn, isShort && styles.mainBtnShort, { backgroundColor: '#555' }]}
             activeOpacity={1}
             accessibilityRole="button"
             accessibilityLabel="スタート（待機中）"
@@ -764,7 +775,7 @@ export default function TimerScreen({ onOpenSettings, settingsVersion, ready, up
             activeOpacity={0.8}
             accessibilityRole="button"
             accessibilityLabel="リセット"
-            accessibilityHint="タイマーを初期時間に戻します"
+            accessibilityHint={isRunning ? 'タイマーを止めて、終了時の操作をします' : 'タイマーを初期時間に戻します'}
           >
             <Text style={[styles.resetBtnIcon, { fontSize: 22 }]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">↺</Text>
             <Text style={[styles.resetBtnLabel, { fontSize: 10 }]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">リセット</Text>
@@ -793,12 +804,13 @@ export default function TimerScreen({ onOpenSettings, settingsVersion, ready, up
             </View>
           )}
           <TouchableOpacity
+            style={styles.settingsTouch}
             onPress={onOpenSettings}
             accessibilityRole="button"
             accessibilityLabel={updateAvailable ? '設定。新しい版があります' : '設定'}
             accessibilityHint="設定画面を開きます"
           >
-            <Text style={[styles.settingsBtn, { color: onLight ? '#0077cc' : '#4FC3F7' }]}>
+            <Text style={[styles.settingsBtn, { color: onLight ? '#0062A8' : isWarning ? '#fff' : '#4FC3F7' }]}>
               設定{updateAvailable && <Text style={styles.updateDot}> ●</Text>}
             </Text>
           </TouchableOpacity>
@@ -806,7 +818,7 @@ export default function TimerScreen({ onOpenSettings, settingsVersion, ready, up
       </View>
 
       {/* 通知不許可時のみ警告バーを表示（タイマー作動中に限る） */}
-      {notifPermission === 'denied' && isRunning && (
+      {notifPermission === 'denied' && isRunning && !failing && (
         <View style={styles.notifNoticeBar}>
           <Text style={styles.notifNoticeText}>
             通知が無効です。アプリを開いたままお使いください。
@@ -815,17 +827,20 @@ export default function TimerScreen({ onOpenSettings, settingsVersion, ready, up
       )}
 
       {/* 終了の操作の失敗。ロック中でも、もう一度送れる */}
-      {(endFailure || retrying) && (
-        <View style={styles.failBar} accessibilityLiveRegion="assertive">
-          <Text style={styles.failTitle}>
-            {endFailure ? pendingTitle(endFailure.pending.action) : '機器の操作をやり直しています…'}
-          </Text>
-          {endFailure && (
-            <>
+      {failing && (
+        <View style={[styles.failBar, isLandscape && styles.failBarWide]} accessibilityLiveRegion="assertive">
+          <View style={isLandscape && styles.failWords}>
+            <Text style={styles.failTitle}>
+              {endFailure ? pendingTitle(endFailure.pending.action) : '機器の操作をやり直しています…'}
+            </Text>
+            {endFailure && (
               <Text style={styles.failText}>
                 {endFailure.kind ? failureMessage(endFailure.kind) : '前回の操作の結果を確かめられませんでした。'}
                 {'機器を目で確かめてください。'}
               </Text>
+            )}
+          </View>
+          {endFailure && (
               <View style={styles.failButtons}>
                 <TouchableOpacity style={styles.failBtn} onPress={handleRetryEnd} accessibilityRole="button">
                   <Text style={styles.failBtnText}>{endFailure.pending.action === 'off' ? 'もう一度切る' : 'もう一度入れる'}</Text>
@@ -836,7 +851,6 @@ export default function TimerScreen({ onOpenSettings, settingsVersion, ready, up
                   </TouchableOpacity>
                 )}
               </View>
-            </>
           )}
         </View>
       )}
@@ -851,9 +865,10 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   header: {
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
-    paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8,
+    paddingHorizontal: 20, paddingTop: 4,
   },
   appTitle: { fontSize: 20, fontWeight: 'bold' },
+  settingsTouch: { minHeight: 48, minWidth: 48, justifyContent: 'center', alignItems: 'flex-end' },
   settingsBtn: { fontSize: 16 },
   headerRight: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   demoBadge: {
@@ -875,28 +890,14 @@ const styles = StyleSheet.create({
     fontSize: 76, fontWeight: '300', letterSpacing: 4,
     fontVariant: ['tabular-nums'],
   },
-  timerLabelTop: {
-    position: 'absolute',
-    top: 24,
-    left: 0, right: 0,
-    textAlign: 'center',
-    fontSize: 16, letterSpacing: 2,
-  },
+  timerLabel: { minHeight: 20, textAlign: 'center', fontSize: 14, paddingHorizontal: 16 },
+  timerLabelTop: { fontSize: 16, letterSpacing: 2 },
   errorLabel: {
     color: '#FF6B6B',
     fontSize: 14,
     fontWeight: '600',
     letterSpacing: 0,
   },
-  timerLabelBottom: {
-    position: 'absolute',
-    bottom: 24,
-    left: 0, right: 0,
-    textAlign: 'center',
-    fontSize: 13,
-    paddingHorizontal: 24,
-  },
-
   row: {
     flexDirection: 'row', justifyContent: 'center', gap: 10,
     marginBottom: 14, paddingHorizontal: 16,
@@ -913,18 +914,18 @@ const styles = StyleSheet.create({
 
   fineBtn: {
     backgroundColor: '#1e1e1e', borderRadius: 8,
-    paddingVertical: 10, paddingHorizontal: 8, minWidth: 62, alignItems: 'center',
+    paddingVertical: 10, paddingHorizontal: 8, minWidth: 66, minHeight: 48, alignItems: 'center', justifyContent: 'center',
   },
-  fineBtnCompact: { paddingVertical: 7, paddingHorizontal: 6, minWidth: 52 },
+  fineBtnCompact: { paddingVertical: 7, paddingHorizontal: 4, minWidth: 56 },
   fineBtnText: { color: '#aaa', fontSize: 13 },
-  fineBtnTextCompact: { fontSize: 11 },
+  fineBtnTextCompact: { fontSize: 12 },
 
   buttonsRow: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
     gap: 24, marginVertical: 28,
   },
-  buttonsRowCompact: { marginVertical: 12, gap: 16 },
 
+  buttonsRowShort: { marginVertical: 12 },
   resetBtn: {
     width: 100, height: 100, borderRadius: 50, backgroundColor: '#333',
     alignItems: 'center', justifyContent: 'center',
@@ -940,7 +941,9 @@ const styles = StyleSheet.create({
     shadowColor: '#000', shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.4, shadowRadius: 10, elevation: 10,
   },
-  mainBtnText: { color: '#fff', fontSize: 26, fontWeight: 'bold' },
+  resetBtnShort: { width: 80, height: 80, borderRadius: 40 },
+  mainBtnShort: { width: 110, height: 110, borderRadius: 55 },
+  mainBtnText: { color: '#fff', fontSize: 24, fontWeight: 'bold' },
 
   landscapeBottom: {
     flexDirection: 'row',
@@ -965,6 +968,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#B71C1C', borderRadius: 12,
     marginHorizontal: 16, marginBottom: 4, padding: 14, gap: 8,
   },
+  failBarWide: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8 }, // 横向きは低くして、残り時間を隠さない
+  failWords: { flex: 1 },
   failTitle: { color: '#fff', fontSize: 17, fontWeight: 'bold' },
   failText: { color: '#fff', fontSize: 14, lineHeight: 20 },
   failButtons: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
@@ -984,7 +989,7 @@ const styles = StyleSheet.create({
   },
   notifNoticeText: {
     color: '#FFB74D',
-    fontSize: 12,
+    fontSize: 13,
     textAlign: 'center',
   },
 });

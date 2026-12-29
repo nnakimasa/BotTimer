@@ -8,6 +8,12 @@ import UpdateModal from './components/UpdateModal';
 import { getEndTime, isNoticeSeen, markNoticeSeen } from './utils/storage';
 import { checkForUpdate, UpdateInfo } from './utils/updateNotice';
 
+// 上に別の画面が重なっている間、下の画面を読み上げの対象から外す
+const covered = (on: boolean) => ({
+  accessibilityElementsHidden: on,
+  importantForAccessibility: on ? 'no-hide-descendants' as const : 'auto' as const,
+});
+
 export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [settingsVersion, setSettingsVersion] = useState(0);
@@ -39,17 +45,21 @@ export default function App() {
     setNotice('closed');
   };
 
+  const noticeOpen = notice === 'first' || notice === 'again';
+
   return (
     <SafeAreaProvider>
       {/* TimerScreen は常時マウント。設定画面はその上にオーバーレイ表示する */}
+      <View style={{ flex: 1 }} {...covered(showSettings || noticeOpen || notice === null)}>
       <TimerScreen
         onOpenSettings={() => setShowSettings(true)}
         settingsVersion={settingsVersion}
         ready={notice === 'closed' || notice === 'again'}
         updateAvailable={!!update}
       />
+      </View>
       {showSettings && (
-        <View style={StyleSheet.absoluteFill}>
+        <View style={StyleSheet.absoluteFill} {...covered(noticeOpen)}>
           <SettingsScreen
             onBack={handleBackFromSettings}
             onShowNotice={() => setNotice('again')}
@@ -57,7 +67,7 @@ export default function App() {
           />
         </View>
       )}
-      {(notice === 'first' || notice === 'again') && (
+      {noticeOpen && (
         <View style={StyleSheet.absoluteFill}>
           <NoticeScreen firstTime={notice === 'first'} onClose={closeNotice} />
         </View>

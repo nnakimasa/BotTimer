@@ -75,3 +75,11 @@ export async function cancelTimerEndNotification(): Promise<void> {
     // 予約が存在しない場合はエラーになるが無視
   }
 }
+
+// 終了の操作に失敗したことを、すぐに知らせる
+export async function notifyActionFailed(body: string): Promise<void> {
+  await Notifications.scheduleNotificationAsync({
+    content: { title: 'BotTimer', body, sound: 'default', interruptionLevel: 'timeSensitive' },
+    trigger: Platform.OS === 'android' ? { channelId: 'timer' } : null,
+  });
+}

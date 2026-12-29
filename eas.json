@@ -22,11 +22,10 @@
       "android": {
         "buildType": "apk"
       },
-      "channel": "preview"
+      "autoIncrement": true
     },
     "production": {
-      "autoIncrement": true,
-      "channel": "production"
+      "autoIncrement": true
     }
   },
   "submit": {

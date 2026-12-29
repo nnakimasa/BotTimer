@@ -1,5 +1,6 @@
 import CryptoJS from 'crypto-js';
 import { DeviceAction } from './storage';
+import { checkResponse, SwitchBotError } from './apiResult';
 
 const BASE_URL = 'https://api.switch-bot.com/v1.1';
 
@@ -70,25 +71,40 @@ function buildHeaders(token: string, secret: string) {
   };
 }
 
+const TIMEOUT_MS = 10000;
+
+async function request(path: string, token: string, secret: string, body?: object): Promise<any> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+  try {
+    const res = await fetch(`${BASE_URL}${path}`, {
+      method: body ? 'POST' : 'GET',
+      headers: buildHeaders(token, secret),
+      body: body ? JSON.stringify(body) : undefined,
+      signal: ctrl.signal,
+    });
+    const json = await res.json().catch(() => null);
+    if (ctrl.signal.aborted) throw new SwitchBotError('timeout', 'timeout');
+    checkResponse(res.status, json);
+    return json;
+  } catch (e) {
+    if (ctrl.signal.aborted) throw new SwitchBotError('timeout', 'timeout');
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function sendCommand(
   token: string,
   secret: string,
   deviceId: string,
   command: string,
 ): Promise<void> {
-  const res = await fetch(`${BASE_URL}/devices/${deviceId}/commands`, {
-    method: 'POST',
-    headers: buildHeaders(token, secret),
-    body: JSON.stringify({ command, parameter: 'default', commandType: 'command' }),
+  await request(`/devices/${deviceId}/commands`, token, secret, {
+    command, parameter: 'default', commandType: 'command',
   });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
 }
-
-export const turnOn = (token: string, secret: string, deviceId: string) =>
-  sendCommand(token, secret, deviceId, 'turnOn');
-
-export const turnOff = (token: string, secret: string, deviceId: string) =>
-  sendCommand(token, secret, deviceId, 'turnOff');
 
 // デモモード用に少し遅延を入れて API 通信を模倣する
 function delayMs(ms: number): Promise<void> {
@@ -139,11 +155,7 @@ export async function getDevices(
     await delayMs(300);
     return DEMO_DEVICES;
   }
-  const res = await fetch(`${BASE_URL}/devices`, {
-    headers: buildHeaders(token, secret),
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const json = await res.json();
+  const json = await request('/devices', token, secret);
 
   const physical = (json.body?.deviceList ?? []) as Array<{
     deviceId: string;

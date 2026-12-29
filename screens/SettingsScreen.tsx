@@ -19,19 +19,24 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
-import { DEFAULT_SETTINGS, DeviceAction, getSettings, saveSettings, Settings } from '../utils/storage';
+import { clearCredentials, DEFAULT_SETTINGS, DeviceAction, getEndTime, getPendingAction, getSettings, saveSettings, Settings } from '../utils/storage';
+import { failureKind, failureMessage } from '../utils/apiResult';
+import { APP_VERSION, DOWNLOAD_URL } from '../utils/updateNotice';
 import { getDevices, SwitchBotDevice } from '../utils/switchbot';
 import DurationField from '../components/DurationField';
 
 interface Props {
   onBack: () => void;
+  onShowNotice: () => void;
+  updateVersion: string | null;
 }
 
-export default function SettingsScreen({ onBack }: Props) {
+export default function SettingsScreen({ onBack, onShowNotice, updateVersion }: Props) {
   const [s, setS] = useState<Settings>(DEFAULT_SETTINGS);
   const [deviceModalVisible, setDeviceModalVisible] = useState(false);
   const [devices, setDevices] = useState<SwitchBotDevice[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loaded, setLoaded] = useState(false); // 読み込めるまで保存させない（空の値で上書きしないため）
   const [showInfrared, setShowInfrared] = useState(false);
 
   const [apiModalVisible, setApiModalVisible] = useState(false);
@@ -48,7 +53,9 @@ export default function SettingsScreen({ onBack }: Props) {
   const modalAnimation = reduceMotion ? 'fade' : 'slide';
 
   useEffect(() => {
-    getSettings().then(setS);
+    getSettings()
+      .then(v => { setS(v); setLoaded(true); })
+      .catch(() => Alert.alert('エラー', '設定を読み込めませんでした。端末のロックを解除して、開き直してください。', [{ text: 'OK', onPress: onBack }]));
   }, []);
 
   useEffect(() => {
@@ -62,6 +69,7 @@ export default function SettingsScreen({ onBack }: Props) {
   }, [onBack, apiModalVisible, deviceModalVisible]);
 
   const handleSave = async () => {
+    if (!loaded) return;
     if (!s.initialSeconds || s.initialSeconds <= 0) {
       Alert.alert('エラー', '初期タイマーは 0 より長い時間を設定してください');
       return;
@@ -74,7 +82,8 @@ export default function SettingsScreen({ onBack }: Props) {
       Alert.alert('エラー', 'インターバル時間は 0 より長い時間を設定してください');
       return;
     }
-    await saveSettings(s);
+    try { await saveSettings(s); }
+    catch { Alert.alert('エラー', '設定を保存できませんでした。もう一度お試しください。'); return; }
     Alert.alert('保存しました', '', [{ text: 'OK', onPress: onBack }]);
   };
 
@@ -87,6 +96,23 @@ export default function SettingsScreen({ onBack }: Props) {
   const handleApiModalSave = () => {
     setS(prev => ({ ...prev, token: apiDraftToken.trim(), secret: apiDraftSecret.trim() }));
     setApiModalVisible(false);
+  };
+
+  const handleClearCredentials = async () => {
+    const end = await getEndTime();
+    if ((end && end > Date.now()) || (await getPendingAction())) {
+      Alert.alert('いまは消せません', '消すと機器を切れなくなります。タイマーを終えて、機器が切れたことを確かめてから消してください。');
+      return;
+    }
+    Alert.alert('トークンとシークレットを消しますか？', 'この端末から消します。もう一度使うには、入力し直してください。', [
+      { text: 'やめる', style: 'cancel' },
+      {
+        text: '消す', style: 'destructive',
+        onPress: () => clearCredentials()
+          .then(() => setS(prev => ({ ...prev, token: '', secret: '' })))
+          .catch(() => Alert.alert('エラー', '消せませんでした。もう一度お試しください。')),
+      },
+    ]);
   };
 
   const handleFetchDevices = async () => {
@@ -105,8 +131,8 @@ export default function SettingsScreen({ onBack }: Props) {
         setShowInfrared(false); // モーダルを開くたびに OFF 始まり
         setDeviceModalVisible(true);
       }
-    } catch {
-      Alert.alert('エラー', 'デバイス一覧の取得に失敗しました。トークンとシークレットを確認してください。');
+    } catch (e) {
+      Alert.alert('デバイス一覧を取得できませんでした', failureMessage(failureKind(e)));
     } finally {
       setLoading(false);
     }
@@ -199,6 +225,12 @@ export default function SettingsScreen({ onBack }: Props) {
               <Text style={styles.changeBtnText}>{apiConfigured ? '変更' : '設定'}</Text>
             </TouchableOpacity>
           </View>
+          <Text style={styles.hint}>ご自身の SwitchBot アカウントの値を入れてください。この端末の安全な保存場所に入れ、SwitchBot の操作だけに使います。</Text>
+          {apiConfigured && (
+            <TouchableOpacity style={styles.clearBtn} onPress={handleClearCredentials} accessibilityRole="button">
+              <Text style={styles.clearBtnText}>トークンとシークレットを消す</Text>
+            </TouchableOpacity>
+          )}
         </View>
 
         {/* デバイス */}
@@ -320,8 +352,9 @@ export default function SettingsScreen({ onBack }: Props) {
         </View>
 
         <TouchableOpacity
-          style={styles.saveBtn}
+          style={[styles.saveBtn, !loaded && { opacity: 0.4 }]}
           onPress={handleSave}
+          disabled={!loaded}
           accessibilityRole="button"
           accessibilityLabel="設定を保存"
           accessibilityHint="入力した設定を保存してタイマー画面に戻ります"
@@ -339,6 +372,16 @@ export default function SettingsScreen({ onBack }: Props) {
             SwitchBot は SwitchBot 社の商標です。
           </Text>
         </View>
+        {updateVersion && (
+          <TouchableOpacity style={styles.linkRow} onPress={() => Linking.openURL(DOWNLOAD_URL)} accessibilityRole="link">
+            <Text style={styles.linkText}>新しい版 {updateVersion} があります</Text>
+            <Text style={styles.linkArrow}>↗</Text>
+          </TouchableOpacity>
+        )}
+        <TouchableOpacity style={styles.linkRow} onPress={onShowNotice} accessibilityRole="button">
+          <Text style={styles.linkText}>はじめに読むこと</Text>
+          <Text style={styles.linkArrow}>›</Text>
+        </TouchableOpacity>
         <TouchableOpacity
           style={styles.linkRow}
           onPress={handleHelpNotifications}
@@ -362,7 +405,7 @@ export default function SettingsScreen({ onBack }: Props) {
           <Text style={styles.linkArrow} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">↗</Text>
         </TouchableOpacity>
         <View style={styles.versionRow}>
-          <Text style={styles.versionText} accessibilityLabel="バージョン 1.0.0">BotTimer v1.0.0</Text>
+          <Text style={styles.versionText} accessibilityLabel={`バージョン ${APP_VERSION}`}>BotTimer v{APP_VERSION}</Text>
         </View>
       </ScrollView>
       </KeyboardAvoidingView>
@@ -545,7 +588,9 @@ const styles = StyleSheet.create({
   },
   field: { marginBottom: 20 },
   label: { color: '#999', fontSize: 13, marginBottom: 8 },
-  hint: { color: '#666', fontSize: 11, marginTop: 2 },
+  clearBtn: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' },
+  clearBtnText: { color: '#FF8A80', fontSize: 13 },
+  hint: { color: '#999', fontSize: 11, marginTop: 2 },
   input: {
     backgroundColor: '#1e1e1e', color: '#fff', padding: 14,
     borderRadius: 10, borderWidth: 1, borderColor: '#333', fontSize: 15,

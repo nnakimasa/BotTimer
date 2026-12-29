@@ -74,10 +74,6 @@ export async function getEndTime(): Promise<number | null> {
   return raw ? parseInt(raw, 10) : null;
 }
 
-export async function setEndTime(t: number): Promise<void> {
-  await AsyncStorage.setItem(END_TIME_KEY, t.toString());
-}
-
 // 終了時刻と、終わったときに操作する機器を、一緒に残す
 const TARGET_KEY = 'timer_target';
 export async function saveRunningTimer(endTime: number, target: TimerTarget): Promise<void> {

@@ -452,12 +452,12 @@ export default function SettingsScreen({ onBack, onShowNotice, updateVersion }: 
       {/* Android は画面いっぱい表示だと、キーボードが出てもモーダルが縮まず、下の欄が隠れる。上に寄せて避ける */}
       <Modal visible={apiModalVisible} animationType={modalAnimation} transparent onRequestClose={() => setApiModalVisible(false)}>
         <KeyboardAvoidingView
-          style={[styles.modalOverlay, Platform.OS !== 'ios' && styles.modalOverlayTop]}
+          style={[styles.modalOverlay, Platform.OS === 'ios' ? { paddingTop: insets.top + 8 } : styles.modalOverlayTop]}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
           {/* iPhone：小さい画面でもキーボードの上に2つの欄が収まるよう、上まで使う */}
           <View style={[styles.modalContent, Platform.OS === 'ios'
-            ? { maxHeight: '100%', marginTop: insets.top, paddingBottom: Math.max(insets.bottom, 4) }
+            ? { maxHeight: '100%', paddingBottom: Math.max(insets.bottom, 4) }
             : styles.modalContentTop]}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>SwitchBot API 認証情報</Text>
